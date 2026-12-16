@@ -1,0 +1,10 @@
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.dpapi
+node_modules/
+server/hosted/dist/
+server/hosted/.openai/
+server/hosted/.wrangler/
+server/hosted/*.tar.gz

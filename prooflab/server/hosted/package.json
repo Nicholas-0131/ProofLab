@@ -1,0 +1,10 @@
+{
+  "name": "prooflab-public",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node scripts/validate-artifact.mjs && node --test tests/worker.mjs",
+    "validate": "node scripts/validate-artifact.mjs"
+  }
+}

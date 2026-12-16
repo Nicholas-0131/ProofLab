@@ -1,0 +1,17 @@
+.env
+.env.*
+.dev.vars*
+*.dpapi
+*.pem
+*.key
+node_modules/
+*.sqlite*
+*.tar.gz
+*.zip
+.wrangler/
+.openai/
+dist/
+prooflab/server/standalone/bundle.mjs
+test-results/
+.DS_Store
+Thumbs.db

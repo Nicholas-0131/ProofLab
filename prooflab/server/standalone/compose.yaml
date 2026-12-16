@@ -1,0 +1,40 @@
+name: prooflab
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      TRUST_PROXY: "1"
+      PROOFLAB_DB: /data/prooflab.sqlite
+    env_file:
+      - /etc/prooflab/runtime.env
+    volumes:
+      - quota:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/prooflab/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+volumes:
+  quota: {}
+  certificates: {}
+  config: {}

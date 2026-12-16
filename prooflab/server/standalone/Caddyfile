@@ -1,0 +1,7 @@
+prooflab.nicholasshu.com {
+    encode zstd gzip
+    reverse_proxy app:8787 {
+        header_up X-Real-IP {remote_host}
+        header_up -CF-Connecting-IP
+    }
+}
