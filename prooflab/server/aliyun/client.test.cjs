@@ -31,7 +31,7 @@ function boot(url,{lang='zh',input='',given='',modal=false,status=()=>Response.j
 }
 test('index refreshes the script, canonical page unchanged',()=>{
   const index=read('index.html')
-  assert.ok(index.includes('src="prooflab/ai-client.js?v=10"'))
+  assert.ok(index.includes('src="prooflab/ai-client.js?v=11"'))
   assert.ok(index.includes('src="prooflab/verdict-check.js?'))
   assert.ok(index.indexOf('prooflab/verdict-check.js')<index.indexOf('prooflab/ai-client.js'))
   assert.ok(index.includes('rel="canonical" href="'+page+'/"'))
@@ -99,6 +99,13 @@ test('quota denial is never retried',async()=>{
   const b=boot(page,{post:()=>Response.json({error:'aiQuota'},{status:429})})
   await assert.rejects(b.client.prove({},new AbortController().signal),/aiQuota/)
   assert.deepEqual(b.calls.map(c=>c.path),[api+'prove'])
+})
+test('an older text-only service must never receive an image',async()=>{
+  const b=boot(page)
+  assert.equal(await b.client.status(),'online')
+  assert.equal(b.client.vision,false)
+  await assert.rejects(b.client.prove({language:'zh',problem:'',image:'photo'},new AbortController().signal),/aiInput/)
+  assert.equal(b.calls.length,1)
 })
 const inconsistent={verdict:'counterexample',message:'取零，但零不满足已知条件。',
   correction:{statement:'平方为正',change:'原命题成立，无需修改。',proof:'两个正数相乘仍是正数。'}}

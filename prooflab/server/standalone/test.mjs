@@ -2,7 +2,7 @@
 // Only the loopback server and a temporary SQLite database are real.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {mkdtempDisposableSync} from 'node:fs'
+import {mkdtempDisposableSync,readFileSync} from 'node:fs'
 import {request} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -59,6 +59,17 @@ async function fixture(t,options={},firstCall){
   return {send,calls,restart}
 }
 
+test('a chunked photo reaches the bundled worker as one proof request',async t=>{
+  const image='data:image/jpeg;base64,'+readFileSync(new URL('../../../favicon.jpg',import.meta.url)).toString('base64')
+  const expected={...answer,transcription:'Prove $x=x$.'}
+  const {send,calls}=await fixture(t,{},()=>Response.json({choices:[{message:{content:JSON.stringify(expected)}}]}))
+  const result=await send({body:JSON.stringify({image,language:'en'}),chunked:true})
+  assert.equal(result.status,200)
+  assert.deepEqual(result.body,expected)
+  assert.equal(calls.length,1)
+  assert.equal(JSON.parse(calls[0].init.body).messages[1].content[1].image_url.url,image)
+})
+
 test('public assets and fixed origins survive the Node adapter without exposing credentials',async t=>{
   const {send,calls}=await fixture(t)
   const page=await send({method:'GET',path:'/?lang=en'})
@@ -70,6 +81,7 @@ test('public assets and fixed origins survive the Node adapter without exposing 
   }
   const status=await send({method:'GET',path:'/api/prooflab/status'})
   assert.equal(status.body.enabled,true)
+  assert.equal(status.body.vision,true)
   assert.equal(status.headers['cache-control'],'no-store')
   const bad={origin:'https://other.example',host:'other.example','x-forwarded-host':'other.example'}
   for(const path of [api,'//other.example'+api]){

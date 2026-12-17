@@ -2,6 +2,7 @@
 // Only the local HTTP boundary is real. Always inject both credentials and fetch.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
+import {readFileSync} from 'node:fs'
 import {createServer, request} from 'node:http'
 import test from 'node:test'
 import {createProofHandler} from './deepseek.mjs'
@@ -65,9 +66,19 @@ test('status works offline and never contacts the provider',async t=>{
     const {status,body}=await send(input,{path:'status',method:'GET',headers:{origin:null,'x-prooflab-client':null}})
     assert.equal(status,200)
     assert.equal(body.enabled,Boolean(apiKey))
+    assert.equal(body.vision,Boolean(apiKey))
     if(!apiKey)assert.deepEqual(await send(),{status:503,body:{error:'aiMissing'}})
     assert.equal(calls.length,0)
   }
+})
+
+test('a JPEG can supply the whole problem for a graph, with a separate transcription',async t=>{
+  const image='data:image/jpeg;base64,'+readFileSync(new URL('../../favicon.jpg',import.meta.url)).toString('base64')
+  const result={...proof,transcription:'若 $x>0$，证明 $x^2>0$。'}
+  const {send,calls}=await local(t,()=>completion({...result,rawImage:image}))
+  assert.deepEqual(await send({language:'zh',image}),{status:200,body:result})
+  assert.equal(calls.length,1)
+  assert.equal(JSON.parse(calls[0].body).messages[1].content[1].image_url.url,image)
 })
 
 test('only proof data is sent to DeepSeek and only the proof is returned',async t=>{

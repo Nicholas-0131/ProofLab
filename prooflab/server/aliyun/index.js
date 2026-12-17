@@ -9,11 +9,13 @@ const allowedOrigins=new Set([
 ])
 const prefix='/api/prooflab/'
 const challengePrefix='/.well-known/acme-challenge/'
-const maxBody=128*1024
+// FC can wrap an already inline JPEG in a second base64 encoding, plus
+// the HTTP event's headers. The decoded request is limited separately.
+const maxEvent=2304*1024
 
 function parseEvent(event){
   if(Buffer.isBuffer(event)||typeof event==='string'){
-    if(Buffer.byteLength(event)>1024*1024)throw Error('size')
+    if(Buffer.byteLength(event)>maxEvent)throw Error('size')
     event=JSON.parse(event.toString())
   }
   const http=event?.requestContext?.http
@@ -24,7 +26,7 @@ function parseEvent(event){
   return {event,path,headers,method:http.method,ip:http.sourceIp}
 }
 
-function readBody(event){
+function readBody(event,maxBody){
   const {body,isBase64Encoded}=event
   if(typeof body!=='string')throw Error('body')
   if(isBase64Encoded===true){
@@ -32,10 +34,10 @@ function readBody(event){
     const bytes=Buffer.from(body,'base64')
     if(bytes.length>maxBody)throw Error('size')
     if(bytes.toString('base64')!==body)throw Error('base64')
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
   }
   if(Buffer.byteLength(body)>maxBody)throw Error('size')
-  return JSON.parse(body)
+  return body
 }
 
 // Each invocation receives short-lived role credentials. Do not cache them
@@ -95,21 +97,25 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
       const key=env.DEEPSEEK_API_KEY?.trim()
       const db=quotaDB(env.PROOFLAB_QUOTA_BUCKET,context?.credentials)
       const enabled=Boolean(key&&db)
-      const {model,payload,requestProof}=await import('../provider.mjs')
+      const {model,bodyLimit,decodePayload,requestProof}=await import('../provider.mjs')
       const reserveSlot=reserve||(await import('./oss-quota.mjs')).reserve
       if(typeof reserveSlot!=='function')return fail(503,'aiUpstream')
       if(status){
         // Offline copies may check public availability but cannot submit.
         headers['Access-Control-Allow-Origin']='*'
-        return reply(200,{enabled,model})
+        return reply(200,{enabled,model,vision:enabled})
       }
       if(request.get('x-prooflab-client')!=='1')return fail(403,'aiDenied')
       if(!/^application\/json(?:\s*;|$)/i.test(request.get('content-type')||''))return fail(415,'aiInput')
-      if(Number(request.get('content-length'))>maxBody)return fail(413,'aiInput')
+      const maxBody=bodyLimit(assist),declared=request.get('content-length')
+      if(Number(declared)>maxBody)return fail(413,'aiInput')
       if(!enabled)return fail(503,'aiMissing')
       if(typeof ip!=='string'||!isIP(ip))return fail(503,'aiUpstream')
       let options
-      try{options=payload(readBody(event),assist)}
+      try{
+        const body=readBody(event,maxBody)
+        options=decodePayload(body,Buffer.byteLength(body),assist,declared)
+      }
       catch(err){return fail(err.message==='size'?413:400,'aiInput')}
       // Any ambiguous reservation result must fail closed before a paid call.
       const denied=await reserveSlot(db,ip)

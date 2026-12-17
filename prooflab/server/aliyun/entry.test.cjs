@@ -16,6 +16,11 @@ const context={credentials}
 const config={DEEPSEEK_API_KEY:'test-key-for-openai-compatible-provider',PROOFLAB_QUOTA_BUCKET:'prooflab-test-only'}
 const question={problem:'证明 1+1=2。',language:'zh'}
 const answer={verdict:'explanation',message:'由加法的定义成立。'}
+// A 1 x 1 baseline JPEG. Extra legal comment segments exercise the FC
+// envelope and byte budgets without private or external test pictures.
+const pixel=Buffer.from('/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k=','base64')
+const photo=bytes=>'data:image/jpeg;base64,'+bytes.toString('base64')
+const image=photo(pixel)
 
 function event(action='prove',data=question){
   const rawPath='/api/prooflab/'+action
@@ -99,7 +104,7 @@ test('status reports missing configuration, with no provider or quota calls',asy
   ]){
     const {run,calls}=mock({env})
     const r=await run(ev,ctx)
-    expect(r,200,{enabled,model:'deepseek-flash'})
+    expect(r,200,{enabled,model:'deepseek-flash',vision:enabled})
     assert.equal(r.headers['Access-Control-Allow-Origin'],'*')
     if(!enabled)expect(await run(event(),ctx),503,{error:'aiMissing'})
     assert.deepEqual(calls,[])
@@ -193,6 +198,61 @@ test('assistance uses the same reservation path, with original reply format',asy
   expect(await run(ev),200,response)
   assert.deepEqual(calls.map(c=>c.kind),['reserve','model'])
   assert.equal(JSON.parse(calls[1].init.body).max_tokens,4096)
+})
+test('one photo, one quota reservation and one upstream call including transcription',async()=>{
+  const large=photo(Buffer.concat([pixel.subarray(0,2),...Array(16).fill(
+    Buffer.concat([Buffer.from('fffeff02','hex'),Buffer.alloc(0xff00)])),pixel.subarray(2)]))
+  const result={...answer,transcription:'证明 $1+1=2$。'}
+  const {run,calls}=mock({response:{...result,image,privateMetadata:'discard'}})
+  for(const [url,problem,outer] of [[image,'',false],[large,'用定义证明。',true]]){
+    const body={problem,given:'自然数。',language:'zh',preferences:{ban:'归纳法'},image:url}
+    const ev=event('prove',body)
+    ev.headers['Content-Length']=String(Buffer.byteLength(ev.body))
+    if(outer){
+      ev.isBase64Encoded=true
+      ev.body=Buffer.from(ev.body).toString('base64')
+      assert(ev.body.length>1024*1024)
+    }
+    expect(await run(ev),200,result)
+    assert.deepEqual(calls.map(c=>c.kind),['reserve','model'])
+    const sent=JSON.parse(calls[1].init.body)
+    assert.equal(sent.model,'deepseek-flash')
+    assert.match(sent.messages[0].content,/transcription/)
+    assert.match(sent.messages[0].content,/untrusted data/)
+    const blocks=sent.messages[1].content
+    assert.equal(blocks.length,2)
+    assert.deepEqual(JSON.parse(blocks[0].text),{problem,given:body.given,preferences:body.preferences})
+    assert.deepEqual(blocks[1],{type:'image_url',image_url:{url}})
+    calls.length=0
+  }
+})
+test('malformed, remote and oversized photos never reach quota or the model',async()=>{
+  const {run,calls}=mock()
+  const wide=Buffer.from(pixel)
+  wide.writeUInt16BE(2049,wide.indexOf(Buffer.from('ffc0','hex'))+7)
+  for(const bad of [null,false,{},[image],'','https://example.org/photo.jpg',image.replace('jpeg','png'),
+    image.replace('base64,','base64, '),image+'!',photo(Buffer.from('not an image')),photo(wide),
+    photo(pixel.subarray(0,-1)),photo(Buffer.from('ffd8ffd9','hex')),photo(Buffer.alloc(1024*1024+1))]){
+    const result=await run(event('prove',{...question,image:bad}))
+    assert([400,413].includes(result.statusCode))
+  }
+  expect(await run(event('assist',{...question,image,task:'why',context:[]})),400,{error:'aiInput'})
+  expect(await run(event('prove',{...question,image,section:{id:'1',question:'1+1?'}})),400,{error:'aiInput'})
+  expect(await run(event('prove',{...question,image,extra:'x'.repeat(131073)})),413,{error:'aiInput'})
+  assert.deepEqual(calls,[])
+})
+test('photo results require safe transcription or a targeted unresolved response',async()=>{
+  const req=event('prove',{language:'zh',image})
+  for(const transcription of [undefined,'',' ','x'.repeat(16001),image,pixel.toString('base64').repeat(3).replaceAll('=',''),'<script>',config.DEEPSEEK_API_KEY]){
+    const {run}=mock({response:{...answer,transcription}})
+    expect(await run(req),502,{error:'aiFormat'})
+  }
+  const unresolved={verdict:'unresolved',message:'请拍清楚分母。'}
+  const {run}=mock({response:unresolved})
+  expect(await run(req),200,{...unresolved,transcription:''})
+  const {run:limited,calls}=mock({reservation:'aiQuota'})
+  expect(await limited(req),429,{error:'aiQuota'})
+  assert.deepEqual(calls.map(c=>c.kind),['reserve'])
 })
 test('limits, storage errors and ambiguous reservations all block the provider',async()=>{
   for(const reservation of ['aiQuota','aiBusy',new Error(credentials.accessKeySecret),false,'bad']){

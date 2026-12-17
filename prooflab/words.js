@@ -1,4 +1,12 @@
 window.ProofWords = {
+  photoSolve:'识别并解答|Read and solve|読み取って解く',
+  photoWait:'正在识别题目并推导|Reading the image and solving|問題を読み取って解答中',
+  photoNote:'可选填要求，例如「只做第 2 问」|Optional instructions, e.g. “Solve only part 2”|追加の希望があれば入力してください。例「問2だけ解く」',
+  photoTitle:'图片识别结果|Recognized problem|読み取った問題',
+  photoEdit:'修改识别的题目|Edit recognized problem|読み取り結果を修正',
+  photoHelp:'请核对图片中的符号和条件。如有误，可修改题目后重新解答。|Check the symbols and assumptions against the image. You can edit them and solve again.|画像の記号や条件と照らし合わせ、必要なら修正して解き直してください。',
+  photoFailed:'图片暂时未能解答。已保留预览，可重试或换一张清晰的题目图片。|Could not solve this image. The preview is still here. Retry or choose a clearer photo.|画像から解答できませんでした。プレビューを残してあります。もう一度試すか、より鮮明な画像を選んでください。',
+  photoInvalid:'无法处理这张图片。请裁剪到题目区域后重新上传。|Could not process the image. Crop to the problem and try again.|画像を処理できませんでした。問題の範囲に切り取って再度お試しください。',
   aiHelpDirect:'使用 DeepSeek Flash 模型生成证明，请勿输入个人信息。|Proofs are generated with the DeepSeek Flash model. Please omit personal details.|証明は DeepSeek Flash モデルで生成されます。個人情報は入力しないでください。',
   partsTitle:'分问解答|Solutions by part|小問ごとの解答',
   partsMenu:'小问目录|Parts|小問一覧',

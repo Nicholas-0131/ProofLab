@@ -1,0 +1,35 @@
+/* Keep image controls inside the problem box, independent of proof controls. */
+#pl-photo {margin:3px 0 8px}
+#pl-photo .pp-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#pl-photo .pp-tools .pl-btn:not(.quiet) {
+  padding-inline:11px;gap:6px;color:var(--inkblue);background:var(--wash);border-color:transparent
+}
+#pl-photo .pp-tools .pl-btn:not(.quiet):hover {border-color:var(--blue)}
+#pl-photo .pp-hint {margin-left:4px;flex:1;min-width:140px;text-wrap:pretty}
+#pl-photo .pp-handheld {display:none}
+#pl-photo [data-photo=remove] {margin-left:auto}
+#pl-photo [data-photo=remove]:hover {color:var(--danger)}
+#pl-photo-status:not(:empty) {margin:6px 2px 0;overflow-wrap:anywhere}
+#pl-photo-status.pp-error {color:var(--danger)}
+#pl-photo [data-photo=zoom] {
+  display:block;width:100%;margin-top:8px;position:relative;border:1px solid var(--line);
+  border-radius:9px;overflow:hidden;background:var(--desk);cursor:zoom-in
+}
+#pl-photo-preview {display:block;width:100%;height:auto;max-height:160px;object-fit:contain}
+#pl-photo [data-photo=zoom] span {
+  display:grid;place-items:center;position:absolute;right:6px;bottom:6px;border-radius:6px;
+  color:var(--inkblue);background:var(--paper);border:1px solid var(--line);padding:5px
+}
+#pl-photo [aria-expanded=true] {cursor:zoom-out}
+#pl-photo [aria-expanded=true] #pl-photo-preview {max-height:none}
+.pl .pl-entry.pp-dropping {border-color:var(--blue);outline:2px dashed var(--blue);outline-offset:4px}
+@media (pointer:coarse),(max-width:700px) {
+  #pl-photo .pp-desktop {display:none}
+  #pl-photo .pp-handheld {display:inline-flex}
+  #pl-photo .pp-tools .pl-btn:not(.quiet) {min-height:42px;padding-inline:9px}
+  #pl-photo [data-photo=remove] {width:40px;min-height:42px}
+}
+@media (max-width:390px) {
+  #pl-photo .pp-tools {gap:5px}
+  #pl-photo .pp-tools .pl-btn:not(.quiet) {font-size:12px;gap:4px;padding-inline:7px}
+}

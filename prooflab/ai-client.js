@@ -13,7 +13,9 @@
   const api=(local||location.origin===service?'':service)+'/api/prooflab/'
   const statusTimeout=local||bundled?5000:12000
   const trusted=local||homepage||location.origin===hosted
+  let vision=false
   async function status(){
+    vision=false
     if(!trusted&&!file)return 'static'
     try{
       const response=await fetch(api+'status',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(statusTimeout)})
@@ -29,11 +31,13 @@
         }
         return 'static'
       }
+      vision=data.enabled===true&&data.vision===true
       return data.enabled===true?'online':'missing'
     }catch{return 'static'}
   }
   async function submit(action,data,signal){
     if(!trusted||!['prove','assist'].includes(action))throw Error('aiDenied')
+    if(data.image&&(!vision||action!=='prove'||data.section))throw Error('aiInput')
     let response,body
     try {
       response=await fetch(api+action,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
@@ -46,8 +50,15 @@
         if(!body.message?.trim()||body.message.length>16000)throw Error('invalid')
         return {message:body.message}
       }
-      try {return window.ProofAIResult.parse(body)}
-      catch {return window.ProofAIResult.forReading(body)}
+      let reply
+      try {reply=window.ProofAIResult.parse(body)}
+      catch {reply=window.ProofAIResult.forReading(body)}
+      if(data.image){
+        const text=body.transcription?.trim()||''
+        if((!text&&reply.verdict!=='unresolved')||text.length>16000||/data:\s*image/i.test(text))throw Error('invalid')
+        reply.transcription=text
+      }
+      return reply
     }catch{throw Error('aiGraph')}
   }
   // The deployed service forwards the rigor preference to the tutor. Preserve
@@ -73,7 +84,9 @@
       reply=await submit('prove',{...request,brief:true},signal)
     }
     if(signal.aborted)throw Error('cancel')
-    if(!window.ProofVerdict.conflicts(reply,data))return reply
+    const conflict=answer=>window.ProofVerdict.conflicts(answer,answer.transcription?
+      {...data,problem:answer.transcription}:data)
+    if(!conflict(reply))return reply
     // Never treat a retraction as proof. Start fresh, without the suspect
     // answer. Use submit directly so this review cannot retry or recurse.
     onRetry?.('reviewing')
@@ -81,7 +94,7 @@
     try{
       const checked=await submit('prove',proofRequest(data,true),signal)
       if(signal.aborted)throw Error('cancel')
-      if(window.ProofVerdict.conflicts(checked,data))throw Error('aiConflict')
+      if(conflict(checked))throw Error('aiConflict')
       return checked
     }catch(err){
       if(signal.aborted)throw Error('cancel')
@@ -89,5 +102,5 @@
       throw err
     }
   }
-  window.ProofAI={status,submit,prove}
+  window.ProofAI={status,submit,prove,get vision(){return vision}}
 })()

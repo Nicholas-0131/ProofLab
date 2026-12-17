@@ -22,6 +22,7 @@
   const muted=s=>`<p class="pl-muted">${s}</p>`
   let lang=document.documentElement.dataset.lang, pane='home', current=null, mode='tree', draft='', given='', prefs={}, active=[]
   let canvas, historyBack=[], historyNext=[], toastTimer, modalSubmit, storageFailed=false, busy=false
+  let picker,photo='',preparing=false,photoResult=null
   const store=C.storage(), projects=new Map()
   const example=id=>id===PracticeTour.example.id?PracticeTour.example:ProofExamples.find(x=>x.id===id)
   const graph=()=>current[current.mode]
@@ -91,6 +92,8 @@
     try {history.replaceState(null,'',url)}catch{}
   }
   function reset(page) {
+    picker?.dispose()
+    picker=null;photo='';preparing=false;photoResult=null
     canvas?.destroy(); canvas=null
     pane=page; current=null; active=[]; historyBack=[]; historyNext=[]
     document.documentElement.classList.toggle('pl-editing',pane==='work')
@@ -103,6 +106,7 @@
       [mode]:{nodes:C.clone(nodes),selected:data.selected||[],read:false}}
     if(data.request)p.request=data.request
     if(data.repair)p.repair=data.repair
+    if(data.recognized)p.recognized=data.recognized
     openProject(p)
   }
   function openProject(p) {
@@ -222,6 +226,7 @@
       message:['$'+review.counterexample+'$',tr(review.explanation)].filter(Boolean).join('\n')}
     const proof=change?.nodes?{...change,source:'rules'}:ProofRepairGraph.build(reply,original,lang)
     if(!review.verdict)proof.source='rules'
+    if(review.transcription&&photoResult)proof.recognized=photoResult
     // Retain the counterexample on reopening, but read edited nodes from the project.
     if(change){
       const {nodes:unused,...info}=change
@@ -254,7 +259,8 @@
     const text=value=>'<p>'+render(value)+'</p>'
     const asGraph=change.nodes&&(graphOpen||!change.proof)
     const proof=asGraph?outline(change.nodes):text(change.proof)
-    const body='<div class="pl-repair">'+section('typed','<p>'+esc(original).replaceAll('\n','<br>')+'</p>')+
+    const body='<div class="pl-repair">'+section(review.transcription?'photoTitle':'typed','<p>'+esc(original).replaceAll('\n','<br>')+'</p>'+
+      (review.transcription&&!graphOpen?editPhotoButton():''))+
       (review.conditional?'<p class="pl-scope">'+t('scopeNote')+'</p>':'')+
       section(example,(review.counterexample?'<div class="pl-equation">'+symbol(review.counterexample)+'</div>':'')+
         text(review.explanation||review.message))+
@@ -273,20 +279,34 @@
       })
     bindRepair(review,original,graphOpen)
   }
+  const editPhotoButton=()=>muted(t('photoHelp'))+btn('photoEdit','photoEdit','edit','wide')
+  function editPhoto(){
+    const result=current?.recognized||photoResult
+    if(!result)return
+    dialog.close()
+    draft=result.text
+    given=result.given
+    mode='tree'
+    home()
+    $('pl-input').focus()
+  }
   function verdict(reply,reference) {
+    const original=[given,reply.transcription,draft].filter(Boolean).join('\n')
     if(reply.verdict==='counterexample'&&reply.correction)
-      return showRepair(reply,[given,draft].filter(Boolean).join('\n'))
+      return showRepair(reply,original)
     const heading={counterexample:'aiCounter',unresolved:'unresolved',explanation:'aiReading'}[reply.verdict]
     const content=reply.plain?readableMath(reply.message):math(reply.message)
     const comparison=reference?'<h3>'+t('ruleReference')+'</h3><p>'+math(reference.statement)+'</p>'+
       outline(reference.nodes)+'<h3>'+t('aiDraft')+'</h3>':''
-    modal(t(heading),comparison+'<div class="pl-copy">'+content+'</div>'+
+    const recognized=reply.transcription?'<h3>'+t('photoTitle')+'</h3><p class="pl-copy">'+
+      readableMath(reply.transcription)+'</p>'+editPhotoButton():''
+    modal(t(heading),recognized+comparison+'<div class="pl-copy">'+content+'</div>'+
       (reply.verdict==='counterexample'?muted(t('aiCounterOnly')):'')+muted(t('aiCaution'))+
       (reply.verdict==='counterexample'?repairLink(reply):'')+btn('revise','revise','','wide'),'copy',async()=>{
-        await copy(reply.message)
+        await copy([reply.transcription,reply.message].filter(Boolean).join('\n\n'))
         return false
       })
-    if(reply.verdict==='counterexample')bindRepair(reply,[given,draft].filter(Boolean).join('\n'))
+    if(reply.verdict==='counterexample')bindRepair(reply,original)
   }
   const caution=()=>current?.source==='ai'?muted(t('aiCaution')):current?.source==='model'?muted(t('draftWarning')):''
   function stopAI() {
@@ -298,7 +318,7 @@
     if(aiJob)return
     const job=aiJob=new AbortController()
     const start=Date.now()
-    modal(t('aiWait'),'<div class="pl-wait"><progress></progress><span id="pl-elapsed">0 s</span></div>'+btn('close','cancel','','wide'))
+    modal(t(data.image?'photoWait':'aiWait'),'<div class="pl-wait"><progress></progress><span id="pl-elapsed">0 s</span></div>'+btn('close','cancel','','wide'))
     const timer=setInterval(()=>{
       if($('pl-elapsed'))$('pl-elapsed').textContent=Math.floor((Date.now()-start)/1000)+' s'
     },1000)
@@ -312,6 +332,12 @@
         if(dialog.open&&!job.signal.aborted)$('dialog-title').textContent=t(status)
       }):await ProofAI.submit(action,request,job.signal)
       if(job.signal.aborted||!dialog.open)return
+      if(data.image){
+        // No request object, blob or file name may reach the saved graph.
+        photoResult=reply.transcription?{text:[reply.transcription,data.problem].filter(Boolean).join('\n\n'),given:data.given}:null
+        if(reply.verdict)return verdict(reply)
+        return success(reply)
+      }
       if(reply.verdict==='unresolved')return localProof(data.problem,data.given,'',reply)
       if(reply.verdict==='explanation')return verdict(reply,statement&&interpretedClaim(data.problem,data.given))
       if(reply.verdict)return verdict(reply)
@@ -322,6 +348,10 @@
         const reason=['aiQuota','aiBusy','aiTimeout','aiInput','aiLength'].includes(e.message)?e.message:'aiUpstream'
         const info=e.message==='aiConflict'?t('aiConflict'):t('reviewFailed')+' '+t(reason)
         return modal(t('undecided'),'<p>'+esc(info)+'</p>'+btn('revise','revise','','primary wide'))
+      }
+      if(data.image){
+        const reason=e.message==='aiInput'?'photoInvalid':['aiQuota','aiBusy','aiTimeout','aiLength'].includes(e.message)?e.message:'photoFailed'
+        return modal(t('unresolved'),'<p>'+esc(t(reason))+'</p>'+btn('revise','revise','','primary wide'))
       }
       if(action==='prove')return localProof(data.problem,data.given,e.message)
       const reason=['aiQuota','aiBusy','aiInput'].includes(e.message)?e.message:'aiUpstream'
@@ -413,8 +443,18 @@
     }catch(e){stopAI();throw e}
   }
   function start() {
-    if(busy||aiJob)return
+    if(busy||aiJob||preparing)return
     const value=draft.trim()
+    if(mode==='tree'&&photo){
+      if(!online()||!ProofAI.vision)return toast('photoFailed')
+      photoResult=null
+      // The typed text can be just an instruction. Never solve it alone
+      // through a rule, the multipart splitter, or an offline fallback.
+      return askAI('prove',{problem:value,given:given.trim(),preferences:parameters(prefs),image:photo},reply=>{
+        dialog.close()
+        adopt({...reply,recognized:photoResult},photoResult.text,photoResult.given)
+      })
+    }
     if(!value) {toast('required'); $('pl-input').focus(); return}
     if(mode==='tree'){
       if(aiState===null)return
@@ -487,8 +527,10 @@
   }
   function updateEntry() {
     const tree=mode==='tree', checking=tree&&aiState===null
-    const label=tree?(checking?'loading':'solve'):'practiceStart'
-    root.querySelector('[data-act=start]').outerHTML=btn('start',label,'arrow','primary reverse',checking?'disabled':'')
+    picker?.setEnabled(tree&&online()&&ProofAI.vision)
+    const label=tree?(checking?'loading':photo?'photoSolve':'solve'):'practiceStart'
+    $('pl-input').placeholder=t(photo?'photoNote':'hintInput')
+    root.querySelector('[data-act=start]').outerHTML=btn('start',label,'arrow','primary reverse',checking||preparing?'disabled':'')
     $('pl-help').textContent=t(!tree?'guideInput':online()?'aiHelpDirect':checking?'inputTip':'helpInput')
     if(!tree)$('pl-help').insertAdjacentHTML('beforeend',
       '<button type="button" class="pl-tour-entry" data-act="tutorial">'+icons('tips')+t('tutorial')+'</button>')
@@ -504,6 +546,7 @@
           <div class="pl-entry">
             <textarea id="pl-input" maxlength="16000" rows="3" aria-label="${t('problem')}" aria-describedby="pl-help" placeholder="${t('hintInput')}">${esc(draft)}</textarea>
             <div id="pl-live" class="pl-preview" hidden></div>
+            <div id="pl-photo" hidden></div>
             <details class="pl-given" ${given?'open':''}><summary>${t('moreOptions')}</summary>
               <div class="pl-bar"><label for="pl-given">${t('hypothesis')}</label>${btn('prefs','prefs','prefs','quiet')}</div>
               <textarea id="pl-given" maxlength="16000" rows="2" placeholder="${t('givenHint')}">${esc(given)}</textarea>
@@ -525,8 +568,12 @@
       ${projects.size?`<section><div class="pl-section"><h2>${t('recent')}</h2>${libraryButton()}</div>${rows(byDate().slice(0,3),false)}</section>`:''}
       <div class="pl-foot">${btn('import','import','import','quiet')}<span>${t(storageFailed?'storage':'local')}</span></div>
     </div>`
-    updateEntry()
     const editor=$('pl-input')
+    picker=ProofPhoto.mount({container:$('pl-photo'),editor,lang,onChange:state=>{
+      photo=state.image;preparing=state.busy;photoResult=null
+      updateEntry()
+    }})
+    updateEntry()
     $('pl-given').oninput=e=>{
       given=e.target.value
       preview(e.target,$('pl-given-preview'))
@@ -703,7 +750,9 @@
       (readable?btn('whole','fullProof','library'):'')
     const origin=ex?'demo':current.source==='ai'?'aiDraft':current.source==='model'?'modelProof':current.source==='rules'?'autoProof':'offline'
     left.innerHTML=`<div class="pl-bar"><span class="pl-caption">${guided?'MathGuide':'ProofTree'} · ${t(origin)}</span>${btn('left','left','left','square quiet')}</div>
-      <div class="pl-copy">${math(current.problem)}</div>
+      ${current.recognized?'<b>'+t('photoTitle')+'</b>':''}
+      <div class="pl-copy">${current.recognized?readableMath(current.problem):math(current.problem)}</div>
+      ${current.recognized?editPhotoButton():''}
       ${current.request?'<details class="pl-muted"><summary>'+t('typed')+'</summary><div class="pl-copy">'+esc(current.request)+'</div></details>':''}
       ${caution()}
       ${partsReturn?.id===current.id?btn('returnParts','returnParts','back','wide'):''}
@@ -1045,6 +1094,7 @@
         return
       }
       case 'start': return start()
+      case 'photoEdit': return editPhoto()
       case 'aiNode': return askNode()
       case 'formats': return formats()
       case 'revise': dialog.close(); $('pl-input').focus();return

@@ -1,20 +1,19 @@
-import {model,payload,requestProof} from '../../provider.mjs'
+import {model,bodyLimit,decodePayload,requestProof} from '../../provider.mjs'
 import {reserve} from './quota.js'
 import {servePage} from './assets.js'
 
 const homepageOrigins=new Set(['https://nicholasshu.com','https://www.nicholasshu.com','https://nicholas-0131.github.io'])
-const maxBody=131072
-async function readBody(req) {
+async function readBody(req,assist) {
   const stream=req.body.getReader(), decoder=new TextDecoder()
   let total=0, data=''
   while(true) {
     const {value,done}=await stream.read()
     if(done)break
     total+=value.length
-    if(total>maxBody){await stream.cancel();throw Error('size')}
+    if(total>bodyLimit(assist)){await stream.cancel();throw Error('size')}
     data+=decoder.decode(value,{stream:true})
   }
-  return JSON.parse(data+decoder.decode())
+  return decodePayload(data+decoder.decode(),total,assist,req.headers.get('content-length'))
 }
 
 async function api(request,url,env){
@@ -31,7 +30,7 @@ async function api(request,url,env){
   if(request.method==='GET'&&path==='status'){
     // Status is public, including to offline copies checking for the hosted page.
     headers['Access-Control-Allow-Origin']='*'
-    return reply(200,{enabled,model})
+    return reply(200,{enabled,model,vision:enabled})
   }
   if(!allowed||!['assist','prove'].includes(path))return fail(403,'aiDenied')
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{
@@ -41,12 +40,12 @@ async function api(request,url,env){
   if(request.method!=='POST')return fail(405,'aiDenied')
   if(request.headers.get('x-prooflab-client')!=='1')return fail(403,'aiDenied')
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')||''))return fail(415,'aiInput')
-  if(Number(request.headers.get('content-length'))>maxBody)return fail(413,'aiInput')
-  if(!enabled)return fail(503,'aiMissing')
   const assist=path==='assist'
+  if(Number(request.headers.get('content-length'))>bodyLimit(assist))return fail(413,'aiInput')
+  if(!enabled)return fail(503,'aiMissing')
   let options
-  try{options=payload(await readBody(request),assist)}
-  catch{return fail(400,'aiInput')}
+  try{options=await readBody(request,assist)}
+  catch(err){return fail(err.message==='size'&&request.headers.has('content-length')?413:400,'aiInput')}
   try{
     const error=await reserve(env.DB,request.headers.get('CF-Connecting-IP')||'unknown')
     if(error)return fail(429,error)
