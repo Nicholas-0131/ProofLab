@@ -6,6 +6,7 @@ const {join}=require('node:path')
 const {runInNewContext}=require('node:vm')
 const read=file=>readFileSync(join(__dirname,'../../..',file),'utf8')
 const client=read('prooflab/ai-client.js')
+const verdictCheck=read('prooflab/verdict-check.js')
 const page='https://prooflab.nicholasshu.com'
 const api='https://api.prooflab.nicholasshu.com/api/prooflab/'
 const live={enabled:true,model:'deepseek-flash'}
@@ -15,6 +16,7 @@ function boot(url,{lang='zh',input='',given='',modal=false,status=()=>Response.j
   location.replace=to=>redirects.push(to)
   const document={documentElement:{lang},getElementById:id=>({value:id==='pl-input'?input:given}),querySelector:()=>modal}
   const window={ProofAIResult:{parse:value=>value}}
+  runInNewContext(verdictCheck,{window})
   const fetch=async(path,options)=>{
     calls.push({path,options})
     if(!options.method)return status()
@@ -29,7 +31,9 @@ function boot(url,{lang='zh',input='',given='',modal=false,status=()=>Response.j
 }
 test('index refreshes the script, canonical page unchanged',()=>{
   const index=read('index.html')
-  assert.ok(index.includes('src="prooflab/ai-client.js?v=9"'))
+  assert.ok(index.includes('src="prooflab/ai-client.js?v=10"'))
+  assert.ok(index.includes('src="prooflab/verdict-check.js?'))
+  assert.ok(index.indexOf('prooflab/verdict-check.js')<index.indexOf('prooflab/ai-client.js'))
   assert.ok(index.includes('rel="canonical" href="'+page+'/"'))
 })
 for(const origin of [page,'https://nicholasshu.com','https://www.nicholasshu.com','https://nicholas-0131.github.io/ProofLab/']){
@@ -95,4 +99,47 @@ test('quota denial is never retried',async()=>{
   const b=boot(page,{post:()=>Response.json({error:'aiQuota'},{status:429})})
   await assert.rejects(b.client.prove({},new AbortController().signal),/aiQuota/)
   assert.deepEqual(b.calls.map(c=>c.path),[api+'prove'])
+})
+const inconsistent={verdict:'counterexample',message:'取零，但零不满足已知条件。',
+  correction:{statement:'平方为正',change:'原命题成立，无需修改。',proof:'两个正数相乘仍是正数。'}}
+const original={problem:'证明 $x^2>0$。',given:'$x>0$',language:'zh',brief:true,
+  preferences:{ban:'求导',rigor:'严谨'},section:{id:'(2)',question:'证明 $x^2>0$。',previous:[{id:'(1)',answer:'$x>0$'}]}}
+test('one fresh full review preserves the question, restrictions, language and selected part',async()=>{
+  const answer={verdict:'explanation',message:'两个正数相乘仍是正数，故 $x^2>0$。'}
+  const replies=[inconsistent,answer],events=[]
+  const b=boot(page,{post:()=>Response.json(replies.shift())})
+  const copy=structuredClone(original)
+  const ok=await b.client.prove(original,new AbortController().signal,phase=>events.push(phase))
+  assert.equal(ok.message,answer.message)
+  assert.deepEqual(original,copy)
+  assert.deepEqual(events,['reviewing'])
+  assert.equal(b.calls.length,2)
+  const [first,second]=b.calls.map(c=>JSON.parse(c.options.body))
+  for(const key of ['problem','given','language','section'])assert.deepEqual(second[key],original[key])
+  assert.equal(second.preferences.ban,original.preferences.ban)
+  assert.ok(second.preferences.rigor.startsWith(original.preferences.rigor))
+  assert.notEqual(first.preferences.rigor,second.preferences.rigor)
+  assert.equal(second.brief,false)
+  assert(!JSON.stringify(second).includes(inconsistent.message))
+  const {payload}=await import('../provider.mjs')
+  const request=payload(second,false)
+  assert.equal(request.thinking.type,'enabled')
+  assert.equal(JSON.parse(request.messages[1].content).preferences.rigor,second.preferences.rigor)
+})
+test('review conflicts and service errors are never retried or exposed as valid answers',async()=>{
+  for(const code of ['aiConflict','aiQuota','aiNetwork','aiTimeout','aiLength']){
+    let n=0
+    const b=boot(page,{post:()=>{
+      if(++n===1||code==='aiConflict')return Response.json(inconsistent)
+      return Response.json({error:code},{status:code==='aiQuota'?429:502})
+    }})
+    await assert.rejects(b.client.prove(original,new AbortController().signal),e=>e.reviewFailed&&e.message===code)
+    assert.equal(b.calls.length,2)
+  }
+})
+test('cancel before review prevents the extra call',async()=>{
+  const job=new AbortController()
+  const b=boot(page,{post:()=>Response.json(inconsistent)})
+  await assert.rejects(b.client.prove(original,job.signal,()=>job.abort()),/cancel/)
+  assert.equal(b.calls.length,1)
 })

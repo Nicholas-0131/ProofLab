@@ -18,7 +18,7 @@ async function main(){
     ])
     const url=String(data).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
     assert(url)
-    for(const script of ['browser-test.cjs','navigation-test.cjs','graph-features-test.cjs','practice-tour-test.cjs']){
+    for(const script of ['browser-test.cjs','navigation-test.cjs','graph-features-test.cjs','practice-tour-test.cjs','verdict-browser-test.cjs']){
       const child=spawn(process.execPath,['prooflab/'+script],{
         windowsHide:true,stdio:'inherit',env:{...env,PROOFLAB_URL:url},cwd
       })

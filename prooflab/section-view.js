@@ -46,13 +46,13 @@
     const pause=view.querySelector('[data-pause]')
     const progress=view.querySelector('[role=status]')
     const copyButton=view.querySelector('[data-copy]')
-    let selected=-1,working=false,paused=ui.returning,request=null,active=-1,retrying=false
+    let selected=-1,working=false,paused=ui.returning,request=null,active=-1,phase='aiWait'
     const alive=()=>!signal.aborted&&dialog.open&&view.isConnected
     const visible=i=>selected===-1||selected===i
     const answered=p=>p.done||p.clarify
     function update(){
       const count=parts.filter(p=>p.done).length
-      const status=active>=0?' · '+parts[active].id+' '+t(retrying?'partRetry':'aiWait'):''
+      const status=active>=0?' · '+parts[active].id+' '+t(phase):''
       progress.textContent=t('partsDone')+' '+count+' / '+parts.length+status
       pause.hidden=!working&&!parts.some(p=>!answered(p)&&!p.failure)
       pause.disabled=paused&&working
@@ -61,7 +61,7 @@
       parts.forEach((p,i)=>{
         const running=active===i
         const label=p.done?'partsDone':p.clarify?'partCheck':p.failure?'partFailed':
-          running?(retrying?'partRetry':'aiWait'):'partWait'
+          running?phase:'partWait'
         const btn=buttons[i+1]
         btn.dataset.state=p.done?'done':p.failure||p.clarify?'failed':running?'active':'waiting'
         btn.setAttribute('aria-label',p.id+' '+t(label))
@@ -82,7 +82,8 @@
         }else if(p.failure){
           const code=p.failure==='aiLength'?'partsLength':['aiQuota','aiTimeout','aiBusy','aiInput'].includes(p.failure)?
             p.failure:['aiFormat','aiEmpty','aiGraph'].includes(p.failure)?'aiIncomplete':'aiUpstream'
-          box.innerHTML='<p class="pl-part-error">'+t(code)+'</p>'+
+          const message=p.failure==='aiConflict'?t('aiConflict'):(p.reviewFailed?t('reviewFailed')+' ':'')+t(code)
+          box.innerHTML=(p.reviewFailed?'<h4>'+t('undecided')+'</h4>':'')+'<p class="pl-part-error">'+message+'</p>'+
             (['aiInput','aiQuota','aiDenied','aiMissing'].includes(p.failure)?'':
               '<button type="button" class="pl-btn" data-retry="'+i+'" '+(working?'disabled':'')+'>'+t('partRetryBtn')+'</button>')
         }else box.innerHTML='<p class="pl-part-state">'+(running?'<progress></progress>':'')+t(label)+'</p>'
@@ -125,22 +126,23 @@
           const p=parts[i]
           if(!alive()||paused)break
           if((single!==undefined&&single!==i)||answered(p)||(single===undefined&&p.failure))continue
-          active=i;retrying=false
+          active=i;phase='aiWait'
           const brief=p.failure==='aiLength'
-          p.failure=''
+          p.failure='';p.reviewFailed=false
           request=new AbortController()
           update()
           try{
             const section={id:p.id,question:p.question,previous:history(parts,i)}
-            const reply=await ProofAI.prove({...data,section,brief},request.signal,()=>{
-              if(alive()){retrying=true;update()}
+            const reply=await ProofAI.prove({...data,section,brief},request.signal,status=>{
+              if(alive()){phase=status;update()}
             })
             if(!alive()||request.signal.aborted)break
             record(p,reply)
           }catch(e){
             if(!alive()||request.signal.aborted)break
             p.failure=e.message||'aiUpstream'
-            if(!['aiFormat','aiGraph','aiLength','aiEmpty'].includes(p.failure)){
+            p.reviewFailed=!!e.reviewFailed
+            if(!['aiConflict','aiFormat','aiGraph','aiLength','aiEmpty'].includes(p.failure)){
               paused=true
               if(['aiQuota','aiDenied','aiMissing','aiInput'].includes(p.failure))
                 for(const rest of parts.slice(i+1))if(!answered(rest)&&!rest.failure)rest.failure=p.failure

@@ -308,8 +308,8 @@
         request.interpretation=tr(statement)
         request.brief=true
       }
-      const reply=action==='prove'?await ProofAI.prove(request,job.signal,()=>{
-        if(dialog.open&&!job.signal.aborted)$('dialog-title').textContent=t('partRetry')
+      const reply=action==='prove'?await ProofAI.prove(request,job.signal,status=>{
+        if(dialog.open&&!job.signal.aborted)$('dialog-title').textContent=t(status)
       }):await ProofAI.submit(action,request,job.signal)
       if(job.signal.aborted||!dialog.open)return
       if(reply.verdict==='unresolved')return localProof(data.problem,data.given,'',reply)
@@ -318,6 +318,11 @@
       success(reply)
     } catch(e) {
       if(job.signal.aborted||!dialog.open)return
+      if(e.reviewFailed){
+        const reason=['aiQuota','aiBusy','aiTimeout','aiInput','aiLength'].includes(e.message)?e.message:'aiUpstream'
+        const info=e.message==='aiConflict'?t('aiConflict'):t('reviewFailed')+' '+t(reason)
+        return modal(t('undecided'),'<p>'+esc(info)+'</p>'+btn('revise','revise','','primary wide'))
+      }
       if(action==='prove')return localProof(data.problem,data.given,e.message)
       const reason=['aiQuota','aiBusy','aiInput'].includes(e.message)?e.message:'aiUpstream'
       modal(t('aiFailed'),'<p>'+esc(t(reason))+'</p>'+btn('close','close','','wide'))
@@ -414,9 +419,11 @@
     if(mode==='tree'){
       if(aiState===null)return
       const assumptions=given.trim()
-      // Two complete, independently worked repairs are available instantly.
+      // Only use a built-in argument when it matches the entire claim.
       // A different hypothesis or a method restriction must go to the tutor.
       if(!assumptions&&!ProofSolver.restricted(prefs)){
+        const curvature=window.proveCurvature(value)
+        if(curvature)return adopt({...curvature,nodes:ProofSolver.checked(curvature.nodes),source:'rules'},value,'')
         const known=window.proveManifold?.(value)||window.proveIntegral?.(value)
         if(known?.review)return showRepair(known.review,value)
         if(known?.counterexample&&known.correction)return showRepair(known,value)

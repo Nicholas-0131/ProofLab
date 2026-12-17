@@ -50,16 +50,43 @@
       catch {return window.ProofAIResult.forReading(body)}
     }catch{throw Error('aiGraph')}
   }
-  // A second, shorter attempt is reserved for transient or incomplete replies.
-  // Never repeat a mathematical verdict, a quota denial or a cancelled request.
+  // The deployed service forwards the rigor preference to the tutor. Preserve
+  // the exact claim, user restrictions and subquestion in both passes.
+  function proofRequest(data,review=false){
+    const preferences={...data.preferences}
+    const check=review?
+      'Independently solve the original question again. Check the precise domain, quantifiers and hypotheses first. Verify a proposed counterexample satisfies every hypothesis and contradicts the conclusion. If it fails, discard it. Give the original proof if valid. Separate different conventions. If unsure, state the exact obstacle as unresolved. Report only the final consistent result.':
+      'Settle the original claim before choosing one verdict. Discard failed counterexamples. Only correct a claim if a valid counterexample refutes it under its stated hypotheses. Keep a proof of the original claim separate from other conventions.'
+    const rigor=[preferences.rigor,check].filter(Boolean).join('\n')
+    if(rigor.length<=1000)preferences.rigor=rigor
+    return {...data,preferences,...(review?{brief:false}:{})}
+  }
   async function prove(data,signal,onRetry){
-    try {return await submit('prove',data,signal)}
+    const request=proofRequest(data)
+    let reply
+    try {reply=await submit('prove',request,signal)}
     catch(err){
       if(signal.aborted||!['aiNetwork','aiTimeout','aiFormat','aiGraph','aiLength','aiEmpty'].includes(err.message))throw err
-      onRetry?.()
+      onRetry?.('partRetry')
       await new Promise(resolve=>setTimeout(resolve,850))
       if(signal.aborted)throw Error('cancel')
-      return submit('prove',{...data,brief:true},signal)
+      reply=await submit('prove',{...request,brief:true},signal)
+    }
+    if(signal.aborted)throw Error('cancel')
+    if(!window.ProofVerdict.conflicts(reply,data))return reply
+    // Never treat a retraction as proof. Start fresh, without the suspect
+    // answer. Use submit directly so this review cannot retry or recurse.
+    onRetry?.('reviewing')
+    if(signal.aborted)throw Error('cancel')
+    try{
+      const checked=await submit('prove',proofRequest(data,true),signal)
+      if(signal.aborted)throw Error('cancel')
+      if(window.ProofVerdict.conflicts(checked,data))throw Error('aiConflict')
+      return checked
+    }catch(err){
+      if(signal.aborted)throw Error('cancel')
+      err.reviewFailed=true
+      throw err
     }
   }
   window.ProofAI={status,submit,prove}
