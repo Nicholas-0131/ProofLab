@@ -26,7 +26,9 @@ for(const path of paths.sort()){
   const mime=types[extname(name)]
   if(!mime)throw Error('Non-public asset '+disk)
   const encoded=!mime.startsWith('text/')
-  const body=readFileSync(disk,encoded?'base64':'utf8')
+  let body=readFileSync(disk,encoded?'base64':'utf8')
+  // The Worker and standalone packages include an API on the page origin.
+  if(path==='prooflab/ai-client.js')body=body.replace('/*BUNDLED_BACKEND*/false','true')
   if(!encoded&&/sk-[\w-]{20,}/.test(body))throw Error('Possible credential')
   assets[name]=[mime+(encoded?'':'; charset=utf-8'),body,encoded]
 }

@@ -3,15 +3,20 @@
 (function(){
   'use strict'
   const hosted='https://prooflab.nicholasshu.com'
+  // The Worker and standalone bundles serve their own API. GitHub Pages
+  // serves only static files, so its API lives on a separate origin.
+  const bundled=/*BUNDLED_BACKEND*/false
+  const service=bundled?hosted:'https://api.prooflab.nicholasshu.com'
   const local=location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname)
   const homepage=['https://nicholasshu.com','https://www.nicholasshu.com','https://nicholas-0131.github.io'].includes(location.origin)
   const file=location.protocol==='file:'
-  const api=(homepage||file?hosted:'')+'/api/prooflab/'
+  const api=(local||location.origin===service?'':service)+'/api/prooflab/'
+  const statusTimeout=local||bundled?5000:12000
   const trusted=local||homepage||location.origin===hosted
   async function status(){
     if(!trusted&&!file)return 'static'
     try{
-      const response=await fetch(api+'status',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)})
+      const response=await fetch(api+'status',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(statusTimeout)})
       if(!response.ok)return 'static'
       const data=await response.json()
       if(file){

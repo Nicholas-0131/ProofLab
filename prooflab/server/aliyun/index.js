@@ -1,0 +1,138 @@
+'use strict'
+
+// Aliyun FC 3.0 built-in Node.js HTTP event, handler index.handler.
+const {isIP}=require('node:net')
+const {existsSync}=require('node:fs')
+const frontend='https://prooflab.nicholasshu.com'
+const allowedOrigins=new Set([
+  frontend,'https://nicholasshu.com','https://www.nicholasshu.com','https://nicholas-0131.github.io'
+])
+const prefix='/api/prooflab/'
+const challengePrefix='/.well-known/acme-challenge/'
+const maxBody=128*1024
+
+function parseEvent(event){
+  if(Buffer.isBuffer(event)||typeof event==='string'){
+    if(Buffer.byteLength(event)>1024*1024)throw Error('size')
+    event=JSON.parse(event.toString())
+  }
+  const http=event?.requestContext?.http
+  const path=event?.rawPath??http?.path
+  if(!http||typeof path!=='string'||typeof http.method!=='string')throw Error('event')
+  // FC may preserve the original HTTP header case. Do not trust caller IP headers.
+  const headers=new Headers(event.headers||{})
+  return {event,path,headers,method:http.method,ip:http.sourceIp}
+}
+
+function readBody(event){
+  const {body,isBase64Encoded}=event
+  if(typeof body!=='string')throw Error('body')
+  if(isBase64Encoded===true){
+    if(body.length>4*Math.ceil(maxBody/3))throw Error('size')
+    const bytes=Buffer.from(body,'base64')
+    if(bytes.length>maxBody)throw Error('size')
+    if(bytes.toString('base64')!==body)throw Error('base64')
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+  }
+  if(Buffer.byteLength(body)>maxBody)throw Error('size')
+  return JSON.parse(body)
+}
+
+// Each invocation receives short-lived role credentials. Do not cache them
+// across warm invocations or copy them from user-controlled event headers.
+function quotaDB(bucket,credentials){
+  const {accessKeyId,accessKeySecret,securityToken}=credentials||{}
+  if(![bucket,accessKeyId,accessKeySecret,securityToken].every(v=>typeof v==='string'&&v.trim()))return
+  if(!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket))return
+  return {bucket,accessKeyId,accessKeySecret,securityToken}
+}
+
+// The optional HTTP-01 file contains only a public token and key authorization.
+// A visitor-supplied path must never select a file to read.
+function readChallenge(){
+  if(existsSync(__dirname+'/acme.json'))return require('./acme.json')
+}
+
+function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChallenge}={}){
+  return async function handler(rawEvent,context){
+    const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
+      'X-Content-Type-Options':'nosniff','Vary':'Origin',
+      // Explicitly override the FC default that echoes an arbitrary origin.
+      'Access-Control-Allow-Origin':frontend}
+    const reply=(statusCode,data)=>({statusCode,headers,isBase64Encoded:false,
+      body:data===undefined?'':JSON.stringify(data)})
+    const fail=(status,error)=>reply(status,{error})
+    let input
+    try{input=parseEvent(rawEvent)}catch{return fail(400,'aiInput')}
+    const {path,method,ip,event,headers:request}=input
+    if(path.startsWith(challengePrefix)){
+      const token=path.slice(challengePrefix.length)
+      if(method!=='GET'||!/^[A-Za-z0-9_-]{22,128}$/.test(token))return fail(404,'aiDenied')
+      let proof
+      try{proof=loadChallenge()}catch{return fail(404,'aiDenied')}
+      const body=proof?.keyAuthorization
+      if(proof?.token!==token||typeof body!=='string'||!body.startsWith(token+'.')||
+          !/^[A-Za-z0-9_-]{43}$/.test(body.slice(token.length+1)))return fail(404,'aiDenied')
+      return {statusCode:200,isBase64Encoded:false,body,headers:{
+        'Content-Type':'text/plain','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}}
+    }
+    const origin=request.get('origin')
+    const allowed=allowedOrigins.has(origin)
+    if(allowed)headers['Access-Control-Allow-Origin']=origin
+    const status=path===prefix+'status'
+    const assist=path===prefix+'assist'
+    if(!status&&!assist&&path!==prefix+'prove')return fail(404,'aiDenied')
+    if(!status&&!allowed)return fail(403,'aiDenied')
+    if(method==='OPTIONS'){
+      if(!allowed)return fail(403,'aiDenied')
+      headers['Access-Control-Allow-Methods']=status?'GET':'POST'
+      headers['Access-Control-Allow-Headers']='Content-Type, X-ProofLab-Client'
+      headers['Access-Control-Max-Age']='3600'
+      return reply(204)
+    }
+    if(method!==(status?'GET':'POST'))return fail(405,'aiDenied')
+    try{
+      const key=env.DEEPSEEK_API_KEY?.trim()
+      const db=quotaDB(env.PROOFLAB_QUOTA_BUCKET,context?.credentials)
+      const enabled=Boolean(key&&db)
+      const {model,payload,requestProof}=await import('../provider.mjs')
+      const reserveSlot=reserve||(await import('./oss-quota.mjs')).reserve
+      if(typeof reserveSlot!=='function')return fail(503,'aiUpstream')
+      if(status){
+        // Offline copies may check public availability but cannot submit.
+        headers['Access-Control-Allow-Origin']='*'
+        return reply(200,{enabled,model})
+      }
+      if(request.get('x-prooflab-client')!=='1')return fail(403,'aiDenied')
+      if(!/^application\/json(?:\s*;|$)/i.test(request.get('content-type')||''))return fail(415,'aiInput')
+      if(Number(request.get('content-length'))>maxBody)return fail(413,'aiInput')
+      if(!enabled)return fail(503,'aiMissing')
+      if(typeof ip!=='string'||!isIP(ip))return fail(503,'aiUpstream')
+      let options
+      try{options=payload(readBody(event),assist)}
+      catch(err){return fail(err.message==='size'?413:400,'aiInput')}
+      // Any ambiguous reservation result must fail closed before a paid call.
+      const denied=await reserveSlot(db,ip)
+      if(denied==='aiQuota'||denied==='aiBusy')return fail(429,denied)
+      if(denied!==null)return fail(503,'aiUpstream')
+      const result=await requestProof(options,assist,key,AbortSignal.timeout(120000),fetchImpl)
+      if(result.status===401||result.status===402)return fail(503,'aiUpstream')
+      return reply(result.status,result.body)
+    }catch{
+      return fail(503,'aiUpstream')
+    }
+  }
+}
+
+exports.createHandler=createHandler
+// The custom domain gateway writes CORS headers even when the function
+// supplies its own. Two Origin headers make a browser reject the response.
+// Check the origin and validate the request here, leave response CORS to FC.
+const handle=createHandler()
+exports.handler=async function handler(event,context){
+  const response=await handle(event,context)
+  for(const name of Object.keys(response.headers)){
+    if(/^access-control-/i.test(name))delete response.headers[name]
+  }
+  return response
+}
