@@ -129,6 +129,8 @@ async function check(browser, url) {
   await click('close')
   await click('home')
   await find('[data-id=guide]').click()
+  await find('dialog .pl-tour').waitFor()
+  await click('close')
   await click('example')
   await count(3)
   for(let i=1;i<=4;i++) {

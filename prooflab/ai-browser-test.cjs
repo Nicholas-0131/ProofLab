@@ -235,6 +235,8 @@ module.exports=async function checkAI(browser,url){
     await click('close')
     await $('#pl-input').fill(question)
     await page.click('[data-id=guide]')
+    await $('dialog .pl-tour').waitFor()
+    await page.keyboard.press('Escape')
     await click('start')
     await click('hint')
     await click('close')

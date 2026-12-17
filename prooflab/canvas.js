@@ -2,7 +2,7 @@
    premise to its consequence, even when a card is dragged above its premises. */
 (function () {
   'use strict'
-  const W = 278, DX = W + 40, DY = 48
+  const DY = 48
   const labels = {
     minus:'缩小|Zoom out|縮小', plus:'放大|Zoom in|拡大', percent:'原始大小|Actual size|原寸',
     layout:'自动布局|Arrange nodes|自動配置', fit:'适应画布|Fit view|全体表示',
@@ -88,7 +88,7 @@
   // Longest-path layers, with alternating barycentric sweeps. Rank alignment
   // keeps premises with a common consequence together, including disconnected
   // statements in an exercise that has only just been started.
-  function positions(list, index, columns) {
+  function positions(list, index, columns, DX) {
     function rank(n) {
       if (n.rank == null) n.rank = Math.max(-1, ...n.from.map(id => rank(index.get(id)))) + 1
       return n.rank
@@ -125,14 +125,14 @@
     list.forEach(n => { n.x = n.ax; n.y = n.ay })
   }
 
-  function bounds(list) {
+  function bounds(list, W) {
     if (!list.length) return {x:0,y:0,w:W,h:100}
     const x = Math.min(...list.map(n => n.x)), y = Math.min(...list.map(n => n.y))
     return {x,y,w:Math.max(...list.map(n => n.x + W)) - x, h:Math.max(...list.map(n => n.y + n.h)) - y}
   }
   // A direct curve for adjacent layers. Longer edges go around intermediate
   // statements on a free lane. The final segment always points down.
-  function route(source, target, list, lanes) {
+  function route(source, target, list, lanes, W) {
     const x = source.x + W/2, y = source.y + source.h, a = target.x + W/2, b = target.y
     const dy = b-y, join = target.from.length > 1 ? 22 : 10
     const left = Math.min(x,a), right = Math.max(x,a)
@@ -166,7 +166,8 @@
       ' H'+a+' V'+(b-8)
   }
 
-  window.createProofCanvas = function (host, callbacks = {}) {
+  window.createProofCanvas = function (host, callbacks = {}, W = 278) {
+    const DX = W + 40
     const root = html('div','root',host)
     root.style.setProperty('--pf-w',W+'px')
     root.tabIndex = 0
@@ -274,7 +275,7 @@
           hot ||= on
           const plan = s.pending || s.branch || n.pending || n.branch
           const line=svg('g',edges,{class:'pfc-edge'+(on?' pfc-on':'')+(plan?' pfc-plan':'')})
-          svg('path',line,{class:'pfc-stroke',d:route(s,n,list,lanes)})
+          svg('path',line,{class:'pfc-stroke',d:route(s,n,list,lanes,W)})
           svg('path',line,{d:'M'+x+' '+(y-1)+'l-4.4-8.5h8.8z',fill:'currentColor'})
         }
         if (n.from.length>1) joints.push({x,y,hot})
@@ -290,7 +291,7 @@
 
     function drawMap() {
       map.replaceChildren()
-      const {x,y,w,h}=bounds(list)
+      const {x,y,w,h}=bounds(list,W)
       const k=Math.min(100/w,60/h)
       const dx=58-(x+w/2)*k, dy=38-(y+h/2)*k
       overview={k,dx,dy}
@@ -323,7 +324,7 @@
     function fit(notify=true) {
       fitting=true
       if (!width() || !height()) return
-      const {x,y,w,h}=bounds(list)
+      const {x,y,w,h}=bounds(list,W)
       const k=Math.max(.006,Math.min(1.14,(width()-62)/w,(height()-104)/h))
       if (!notify && width()<510 && k<.7 && w<=W) {
         // A phone can show several legible steps at once. Fit still allows
@@ -351,10 +352,10 @@
       center(n.x+W/2,n.y+n.h/2,Math.max(.9,view.k))
       remember()
     }
-    function layout() {
-      positions(list,index,columns(width()))
+    function layout(fitAfter=true) {
+      positions(list,index,columns(width()),DX)
       draw()
-      fit()
+      if(fitAfter)fit()
       move()
     }
 
@@ -375,7 +376,7 @@
       cards.replaceChildren()
       list.forEach(createCard)
       list.forEach(n=>{ n.h=n.el.offsetHeight || 98; resize.observe(n.el) })
-      positions(list,index,columns(width()))
+      positions(list,index,columns(width()),DX)
       // Keep user positions. If a small patch adds a statement next to a
       // manually placed card, try nearby free slots instead of moving the card.
       const originalNodes = new Map(data.nodes.map(n => [n.id, n]))
@@ -608,7 +609,7 @@
       if (!reflow && width()===prevWidth && height()===prevHeight) return
       const reorder=fitting && columns(width())!==columns(prevWidth)
       if (reflow || reorder) {
-        if (!drag && !list.some(n=>n.fixed)) positions(list,index,columns(width()))
+        if (!drag && !list.some(n=>n.fixed)) positions(list,index,columns(width()),DX)
         draw()
       }
       if (fitting) {

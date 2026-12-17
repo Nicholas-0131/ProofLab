@@ -122,6 +122,48 @@ main.pl {padding-top:var(--header-height)}
 .pl-segment button[aria-pressed=true] {background:var(--paper);color:var(--inkblue);box-shadow:0 1px 5px #243a6920,inset 0 0 0 1px var(--line)}
 .pl-entry-row button.primary {margin-left:auto;height:44px;padding:0 22px;gap:14px;font-size:15px}
 .pl-help {margin:10px 3px 0}
+.pl button.pl-tour-entry {display:flex;align-items:center;gap:5px;color:var(--inkblue);font-weight:550;font-size:13px;margin-top:7px;padding:5px 0}
+.pl .pl-practice-help {margin-top:12px;color:var(--inkblue)}
+dialog.pl:has(.pl-tour) {width:min(525px,94vw)}
+.pl-tour {display:grid;gap:12px;min-width:0}
+.pt-head,.pt-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pt-head h3 {font-size:17px;font-weight:600;line-height:1.45;outline:none}
+.pt-head small {color:var(--dim);flex:none;font-variant-numeric:tabular-nums}
+.pt-progress {display:flex;gap:6px}
+.pt-progress i {height:3px;border-radius:4px;flex:1;background:var(--line)}
+.pt-progress .pt-on {background:var(--blue)}
+.pt-paper {
+  display:grid;justify-items:center;background-color:var(--desk);border:1px solid var(--line);
+  background-image:radial-gradient(circle,var(--line) .9px,transparent 1px);
+  background-size:17px 17px;background-position:center;border-radius:12px;padding:18px 12px;
+}
+.pt-card {position:relative;background:var(--paper);width:min(100%,295px);display:flex;align-items:center;
+  padding:10px 14px;gap:8px;min-height:49px;border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+.pt-card>span {font-size:12px;font-weight:550;min-width:40%;color:var(--inkblue)}
+.pt-card>div {font-size:16px}
+.pt-hypothesis>span,.pt-card>svg {color:#097464}
+html[data-theme=dark] .pt-hypothesis>span,html[data-theme=dark] .pt-card>svg {color:#6ad3bd}
+.pt-card>svg {margin-left:auto;flex:none}
+.pt-card.pt-goal:not(:has(svg)),.pt-card.pt-blank {border-style:dashed}
+.pt-card.pt-blank {box-shadow:none;color:var(--dim);background:var(--desk)}
+.pt-card.pt-blank>span {color:inherit}
+.pt-card.pt-live {border-color:var(--blue);box-shadow:0 0 0 3px var(--wash)}
+.pt-line {height:27px;width:0;position:relative;border-left:2px dotted var(--line)}
+.pt-joined {border-color:var(--blue);border-left-style:solid}
+.pt-joined:after {content:"";position:absolute;bottom:0;left:-5px;border:4px solid transparent;border-top:6px solid var(--blue);border-bottom:0}
+.pl-tour p:not(.pl-muted) {font-size:15px;line-height:1.7}
+.pt-actions {padding-top:4px;flex-wrap:wrap}
+.pt-actions .pl-btn.primary {margin-left:auto}
+.pt-mobile {display:none}
+@media(max-width:900px) {
+  .pt-mobile {display:block}
+  .pt-paper {padding:12px 8px}
+  .pt-card {padding:7px 9px;min-height:42px}
+  .pt-card>div {font-size:14px}
+  .pt-line {height:21px}
+  .pl-tour {gap:10px}
+  .pl-tour .pl-btn {font-size:12px;padding-inline:9px}
+}
 #pl-try {display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin:10px 3px 0;color:var(--dim);font-size:13px}
 #pl-try button {display:inline-flex;align-items:center;gap:6px;color:var(--inkblue);line-height:1.65;padding:5px 0;text-align:left}
 #pl-try button:hover {text-decoration:underline;text-underline-offset:3px}
@@ -176,6 +218,24 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
 .pl-repair .pl-equation {overflow-x:auto}
 .pl-repair .katex-display {margin:8px 0;overflow:auto hidden}
 .pl-repair .pl-list li:first-child {border-top:none}
+.pl .pl-proof-link {
+  display:inline-flex;align-items:center;gap:9px;align-self:flex-start;
+  color:var(--inkblue);font-size:14px;line-height:1.5;font-weight:550;
+  padding:9px 0;min-height:40px;text-align:left;
+}
+.pl-proof-link span {text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.pl-proof-link:hover span {text-decoration-thickness:2px}
+.pl-part-answer .pl-proof-link {margin-top:6px}
+.pl .pl-btn[data-act=returnParts] {margin-bottom:9px;white-space:normal}
+.pl .pl-image-export {padding:13px;background:var(--desk);border-radius:9px;display:grid;gap:9px}
+.pl .pl-image-export label {font-size:13px;display:flex;align-items:center}
+.pl .pl-image-export .pl-btn {white-space:normal;padding-block:7px}
+/* Measure the whole graph at 1:1, independent of pan, zoom and the active panel. */
+.pl-graph-print {position:fixed;inset:0 auto auto 0;z-index:-1;opacity:0;pointer-events:none;height:600px}
+.pl-graph-print :is(.pfc-title,.pfc-prose,.pfc-math) {display:block;overflow:visible;max-height:none;-webkit-line-clamp:unset}
+.pl-graph-print .pfc-prose {white-space:pre-line;line-height:1.6}
+.pl-graph-print .pfc-node {transition:none}
+.pl-graph-print .pfc-inline {display:inline-block}
 .pl-pair {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pl fieldset {max-height:155px;border:1px solid var(--line);border-radius:7px;padding:9px 12px;overflow:auto;min-width:0}
 .pl fieldset label {display:block;padding:3px;overflow-wrap:anywhere}

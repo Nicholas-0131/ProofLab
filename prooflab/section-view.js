@@ -16,9 +16,9 @@
   function open(data,sections,signal,ui){
     const {dialog,modal,t,esc,math,copy,outline,muted,error}=ui
     const key=JSON.stringify(data)
-    if(last?.key!==key)last={key,parts:sections.map(s=>({...s}))}
+    if(last?.key!==key)last={key,parts:sections.map(s=>({...s})),selection:-1}
     const parts=last.parts
-    parts.forEach(p=>{p.failure=''})
+    if(!ui.returning)parts.forEach(p=>{p.failure=''})
     const source=[data.given,data.problem].filter(Boolean).join('\n')
     // A damaged eccentricity is impossible literally. Make the conditional
     // calculation visible even when the reader opens just one part.
@@ -46,7 +46,7 @@
     const pause=view.querySelector('[data-pause]')
     const progress=view.querySelector('[role=status]')
     const copyButton=view.querySelector('[data-copy]')
-    let selected=-1,working=false,paused=false,request=null,active=-1,retrying=false
+    let selected=-1,working=false,paused=ui.returning,request=null,active=-1,retrying=false
     const alive=()=>!signal.aborted&&dialog.open&&view.isConnected
     const visible=i=>selected===-1||selected===i
     const answered=p=>p.done||p.clarify
@@ -70,6 +70,14 @@
         if(p.answer&&box.dataset.complete==='yes')return
         if(p.answer){
           box.innerHTML=p.html
+          if(p.review){
+            box.insertAdjacentHTML('beforeend',ui.repairLink(p.review))
+            box.querySelector('[data-act=viewRepair]').onclick=e=>{
+              e.stopPropagation()
+              last.selection=selected
+              try{ui.viewRepair(p.review,p)}catch(err){error(err)}
+            }
+          }
           box.dataset.complete='yes'
         }else if(p.failure){
           const code=p.failure==='aiLength'?'partsLength':['aiQuota','aiTimeout','aiBusy','aiInput'].includes(p.failure)?
@@ -92,6 +100,7 @@
         p.answer=ProofCore.order(reply.nodes).map(n=>[n.title,n.text,n.latex,n.detail].filter(Boolean).join('\n')).join('\n\n')
       }else{
         if(reply.verdict==='counterexample'){
+          p.review=reply
           add('refuteOriginal',reply.message)
           const c=reply.correction
           if(c){
@@ -170,8 +179,8 @@
       const visibleAnswers=parts.filter((p,i)=>visible(i)&&p.answer)
       copy([source,note,...visibleAnswers.map(p=>p.id+'\n'+p.answer)].filter(Boolean).join('\n\n')).catch(error)
     }
-    update()
-    run().catch(error)
+    if(ui.returning)buttons[last.selection+1].click()
+    else{update();run().catch(error)}
   }
   window.ProofPartView={open}
 })()

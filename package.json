@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node universe/tools/serve.mjs",
-    "test": "node prooflab/validate.mjs && node prooflab/sections-test.cjs && node prooflab/integral-test.cjs && node prooflab/ai-result-test.cjs && node --test prooflab/server/deepseek-test.mjs prooflab/server/aliyun/*.test.* && npm --prefix prooflab/server/hosted test && node --test prooflab/server/standalone/test.mjs",
+    "test": "node prooflab/validate.mjs && node prooflab/sections-test.cjs && node prooflab/integral-test.cjs && node prooflab/ai-result-test.cjs && node prooflab/repair-graph-test.cjs && node --test prooflab/server/deepseek-test.mjs prooflab/server/aliyun/*.test.* && npm --prefix prooflab/server/hosted test && node --test prooflab/server/standalone/test.mjs",
     "build": "npm --prefix prooflab/server/hosted run build",
     "test:browser": "node prooflab/test-ui.cjs"
   }

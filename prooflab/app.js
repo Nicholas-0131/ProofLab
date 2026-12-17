@@ -23,7 +23,7 @@
   let lang=document.documentElement.dataset.lang, pane='home', current=null, mode='tree', draft='', given='', prefs={}, active=[]
   let canvas, historyBack=[], historyNext=[], toastTimer, modalSubmit, storageFailed=false, busy=false
   const store=C.storage(), projects=new Map()
-  const example=id=>ProofExamples.find(x=>x.id===id)
+  const example=id=>id===PracticeTour.example.id?PracticeTour.example:ProofExamples.find(x=>x.id===id)
   const graph=()=>current[current.mode]
   const nodes=()=>graph().nodes
   const node=id=>nodes().find(n=>n.id===id)
@@ -54,7 +54,7 @@
   }
   function download(data,name,type) {
     const a=document.createElement('a')
-    a.href=URL.createObjectURL(new Blob([data],{type}))
+    a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type}))
     a.download=(tr(current.title).slice(0,58).replace(/[^\p{L}\p{N} -]/gu,'_')||'ProofLab')+name
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000)
   }
@@ -100,8 +100,9 @@
     const {example='',title,problem,subject='',mode='tree',nodes,prefs:customPrefs=prefs,source=''}=data
     C.order(nodes)
     const p={id:C.id(),example,title,problem,subject,mode,source,created:Date.now(),prefs:{...customPrefs},
-      [mode]:{nodes:C.clone(nodes),selected:[],read:false}}
+      [mode]:{nodes:C.clone(nodes),selected:data.selected||[],read:false}}
     if(data.request)p.request=data.request
+    if(data.repair)p.repair=data.repair
     openProject(p)
   }
   function openProject(p) {
@@ -111,10 +112,29 @@
     active=graph().selected?.filter(id=>node(id))||[]
     if(!active.length) active=[(nodes().find(n=>current.mode==='guide'?n.type==='goal':n.from.length)||nodes()[0]).id]
     save(); locationOf('project/'+p.id); workspace()
+    if(p.mode==='guide')offerTutorial()
+  }
+  let shownTutorial=false
+  const tourKey='prooflab.practice-tour.v1'
+  function tutorial() {
+    PracticeTour({dialog,modal,t,tr,math,icons,launch:data=>newProject({...data,example:data.id,selected:['known']})})
+    shownTutorial=true
+    try{localStorage.setItem(tourKey,'seen')}catch{}
+  }
+  function offerTutorial() {
+    if(shownTutorial)return
+    try{if(localStorage.getItem(tourKey)==='seen')return}catch{}
+    if(!dialog.open)return tutorial()
+    // A conversion dialog is still submitting. Show the tour after it closes.
+    dialog.addEventListener('close',()=>{
+      if(!dialog.open&&current?.mode==='guide')tutorial()
+    },{once:true})
   }
   const pendingLoads=new Map()
   async function reference(id) {
-    if(!example(id)) throw Error('unavailable')
+    const ex=example(id)
+    if(!ex) throw Error('unavailable')
+    if(ex.solution)return {nodes:[...ex.nodes.filter(n=>n.type!=='goal'),...ex.solution]}
     if(!window.ProofSolutions?.[id] && !pendingLoads.has(id)) {
       const script=document.createElement('script')
       script.src='prooflab/solutions/'+id+'.js?v=1'
@@ -127,7 +147,7 @@
     try {await pendingLoads.get(id)} finally {pendingLoads.delete(id)}
     const sol=window.ProofSolutions?.[id]
     if(!sol) throw Error('unavailable')
-    return {...sol,nodes:[...example(id).nodes.filter(n=>n.type!=='goal'),...sol.nodes]}
+    return {...sol,nodes:[...ex.nodes.filter(n=>n.type!=='goal'),...sol.nodes]}
   }
   async function startExample(ex) {
     if(busy) return
@@ -190,13 +210,50 @@
   }
   // Keep the original claim distinct from the repaired theorem. Only an
   // explicit mathematical counterexample may enter this view.
+  function repairLink(review) {
+    const label=t(review.correction?'scopeGraph':'counterGraph')
+    return '<button type="button" class="pl-proof-link" data-act="viewRepair">'+
+      icons('tree')+'<span>'+esc(label)+'</span>'+icons('arrow')+'</button>'
+  }
+  let partsReturn
+  function openRepair(review,original,part) {
+    const change=review.correction
+    const reply=review.verdict?review:{verdict:'counterexample',
+      message:['$'+review.counterexample+'$',tr(review.explanation)].filter(Boolean).join('\n')}
+    const proof=change?.nodes?{...change,source:'rules'}:ProofRepairGraph.build(reply,original,lang)
+    if(!review.verdict)proof.source='rules'
+    // Retain the counterexample on reopening, but read edited nodes from the project.
+    if(change){
+      const {nodes:unused,...info}=change
+      proof.repair={...review,correction:info}
+    }
+    if(part)proof.title=part.label+' · '+tr(proof.title)
+    stopAI()
+    dialog.close()
+    adopt(proof,part?.request||original,'')
+    if(part){partsReturn={id:current.id,...part};panels()}
+    showSide('graph')
+  }
+  function bindRepair(review,original,graphOpen=false){
+    const link=dialog.querySelector('[data-act=viewRepair]')
+    link.onclick=e=>{
+      e.stopPropagation()
+      try{
+        if(!graphOpen)return openRepair(review,original)
+        dialog.close()
+        showSide('graph')
+        canvas.fit()
+      }catch(err){error(err)}
+    }
+  }
   function showRepair(review,original,graphOpen=false) {
     const change=review.correction
     const example=review.conditional?'widerExample':'refuteOriginal'
     const render=value=>review.plain?readableMath(value):math(value)
     const section=(key,html)=>'<section><h3>'+t(key)+'</h3>'+html+'</section>'
     const text=value=>'<p>'+render(value)+'</p>'
-    const proof=change.nodes?outline(change.nodes):text(change.proof)
+    const asGraph=change.nodes&&(graphOpen||!change.proof)
+    const proof=asGraph?outline(change.nodes):text(change.proof)
     const body='<div class="pl-repair">'+section('typed','<p>'+esc(original).replaceAll('\n','<br>')+'</p>')+
       (review.conditional?'<p class="pl-scope">'+t('scopeNote')+'</p>':'')+
       section(example,(review.counterexample?'<div class="pl-equation">'+symbol(review.counterexample)+'</div>':'')+
@@ -206,21 +263,15 @@
       section('fixedProof',proof)+'</div>'
     const answer=[original,review.conditional?t('scopeNote'):'',t(example),review.counterexample,
       tr(review.explanation||review.message),t('howToFix'),tr(change.change),t('fixedClaim'),
-      tr(change.statement),t('fixedProof'),change.nodes?C.order(change.nodes).map(n=>
+      tr(change.statement),t('fixedProof'),asGraph?C.order(change.nodes).map(n=>
         [tr(n.title),tr(n.text),n.latex,tr(n.detail)].filter(Boolean).join('\n')).join('\n\n'):tr(change.proof)]
         .filter(Boolean).join('\n\n')
-    const openGraph=change.nodes?btn('viewRepair','scopeGraph','tree','wide'):''
     modal(t(review.conditional?'scopeTitle':'repairTitle'),body+
-      (review.verdict?muted(t('aiCaution')):muted(t('ruleReference')))+openGraph,'copy',async()=>{
+      (review.verdict?muted(t('aiCaution')):muted(t('ruleReference')))+repairLink(review),'copy',async()=>{
         await copy(answer)
         return false
       })
-    const view=dialog.querySelector('[data-act=viewRepair]')
-    if(view)view.onclick=e=>{
-      e.stopPropagation()
-      dialog.close()
-      if(!graphOpen)adopt({...change,source:'rules'},original,'')
-    }
+    bindRepair(review,original,graphOpen)
   }
   function verdict(reply,reference) {
     if(reply.verdict==='counterexample'&&reply.correction)
@@ -231,10 +282,11 @@
       outline(reference.nodes)+'<h3>'+t('aiDraft')+'</h3>':''
     modal(t(heading),comparison+'<div class="pl-copy">'+content+'</div>'+
       (reply.verdict==='counterexample'?muted(t('aiCounterOnly')):'')+muted(t('aiCaution'))+
-      btn('revise','revise','','wide'),'copy',async()=>{
+      (reply.verdict==='counterexample'?repairLink(reply):'')+btn('revise','revise','','wide'),'copy',async()=>{
         await copy(reply.message)
         return false
       })
+    if(reply.verdict==='counterexample')bindRepair(reply,[given,draft].filter(Boolean).join('\n'))
   }
   const caution=()=>current?.source==='ai'?muted(t('aiCaution')):current?.source==='model'?muted(t('draftWarning')):''
   function stopAI() {
@@ -325,7 +377,8 @@
     if(result.counterexample) {
       if(result.correction)return showRepair(result,[assumptions,value].filter(Boolean).join('\n'))
       modal(t('unresolved'),`<p>${t('counter')}</p><div class="pl-equation">${symbol(result.counterexample)}</div>`+
-        (result.explanation?'<p>'+math(result.explanation)+'</p>':'')+(quota?muted(t('aiQuota')):''))
+        (result.explanation?'<p>'+math(result.explanation)+'</p>':'')+(quota?muted(t('aiQuota')):'')+repairLink(result))
+      bindRepair(result,[assumptions,value].filter(Boolean).join('\n'))
       return
     }
     adopt(result,value,assumptions)
@@ -340,6 +393,19 @@
       const claim=window.proveDeRham(value)||window.proveManifold(value)
       if(claim?.statement?.length===3&&claim.nodes?.length)return claim
     } catch {}
+  }
+  function openParts(data,parts,returning=false) {
+    if(!returning)partsReturn=null
+    const job=aiJob=new AbortController()
+    try{
+      const viewRepair=(review,section)=>{
+        const statement=[data.given,section.id+' '+section.question].filter(Boolean).join('\n')
+        const request=[data.given,data.problem].filter(Boolean).join('\n')
+        openRepair(review,statement,{request,label:section.id,reopen:()=>openParts(data,parts,true)})
+      }
+      return ProofPartView.open({...data},parts,job.signal,
+        {dialog,modal,t,esc,math,readableMath,copy,outline,muted,error,repairLink,viewRepair,returning})
+    }catch(e){stopAI();throw e}
   }
   function start() {
     if(busy||aiJob)return
@@ -360,11 +426,7 @@
       const data={problem:value,given:assumptions,preferences:parameters(prefs)}
       const parts=window.ProofSections?.split(value)
       if(parts?.length>1&&window.ProofPartView){
-        const job=aiJob=new AbortController()
-        try {
-          return ProofPartView.open({...data,language:lang},parts,job.signal,
-            {dialog,modal,t,esc,math,readableMath,copy,outline,muted,error})
-        }catch(e){stopAI();throw e}
+        return openParts({...data,language:lang},parts)
       }
       return askAI('prove',data,result=>{
         dialog.close()
@@ -421,6 +483,8 @@
     const label=tree?(checking?'loading':'solve'):'practiceStart'
     root.querySelector('[data-act=start]').outerHTML=btn('start',label,'arrow','primary reverse',checking?'disabled':'')
     $('pl-help').textContent=t(!tree?'guideInput':online()?'aiHelpDirect':checking?'inputTip':'helpInput')
+    if(!tree)$('pl-help').insertAdjacentHTML('beforeend',
+      '<button type="button" class="pl-tour-entry" data-act="tutorial">'+icons('tips')+t('tutorial')+'</button>')
     $('pl-try').hidden=!tree
   }
   function home() {
@@ -535,6 +599,10 @@
   }
 
   function readWhole() {
+    if(current.repair&&current.mode==='tree'){
+      const correction={...current.repair.correction,nodes:nodes()}
+      return showRepair({...current.repair,correction},current.request,true)
+    }
     if(current.request&&!ProofSolver.restricted(current.prefs||{})){
       const original=window.proveManifold(current.request)
       const review=original?.review||(original?.correction?original:null)
@@ -624,12 +692,15 @@
     const oldScroll=left.scrollTop
     const readable=!guided&&nodes().some(m=>m.type==='conclusion')
     $('pl-mobile').innerHTML=btn('left','problem','left')+btn('graph','diagram','tree')+btn('right','details','right')+
+      (guided?btn('tutorial','tutorial','tips'):'')+
       (readable?btn('whole','fullProof','library'):'')
     const origin=ex?'demo':current.source==='ai'?'aiDraft':current.source==='model'?'modelProof':current.source==='rules'?'autoProof':'offline'
     left.innerHTML=`<div class="pl-bar"><span class="pl-caption">${guided?'MathGuide':'ProofTree'} · ${t(origin)}</span>${btn('left','left','left','square quiet')}</div>
       <div class="pl-copy">${math(current.problem)}</div>
       ${current.request?'<details class="pl-muted"><summary>'+t('typed')+'</summary><div class="pl-copy">'+esc(current.request)+'</div></details>':''}
       ${caution()}
+      ${partsReturn?.id===current.id?btn('returnParts','returnParts','back','wide'):''}
+      ${guided?btn('tutorial','tutorial','tips','wide pl-practice-help'):''}
       ${readable?btn('whole','whole','library','wide'):''}
       <div class="pl-bar"><strong>${t('outline')} · ${nodes().length}</strong>${btn('prefs','prefs','prefs','square quiet')}</div>
       <div class="pl-steps">${C.order(nodes()).map((item,i)=>`<button data-act="focus" data-id="${item.id}" class="${active.includes(item.id)?'on':''}">
@@ -910,10 +981,31 @@
     })
   }
   function exportVersion() {
-    modal(t('export'),muted(t('current'))+btn('json','backup','export','wide')+
+    const expand=nodes().some(n=>n.collapsed)?
+      '<label><input type="checkbox" id="pl-expand-png" checked>'+t('expandPNG')+'</label>':''
+    modal(t('export'),'<div class="pl-image-export">'+btn('png','graphPNG','tree','primary wide')+
+      muted(t('pngInfo'))+expand+'</div>'+muted(t('current'))+btn('json','backup','export','wide')+
       `<h3>LaTeX</h3><label><input type="checkbox" id="pl-explain" checked>${t('include')}</label>`+
       btn('snippet','snippet','copy','wide')+btn('full','full','export','wide')+
       '<textarea rows="6" readonly id="pl-source" hidden></textarea>')
+  }
+  async function graphImage() {
+    const button=dialog.querySelector('[data-act=png]')
+    if(!button||button.disabled)return
+    const expand=$('pl-expand-png')?.checked
+    const snapshot=nodes().map(n=>({...n,title:tr(n.title),text:tr(n.text),collapsed:expand?false:n.collapsed}))
+    button.disabled=true
+    button.querySelector('span').textContent=t('pngBusy')
+    $('pl-error').textContent=''
+    try{
+      const blob=await ProofGraphImage(snapshot,lang,$('pl-canvas').clientWidth)
+      if(button.isConnected&&dialog.open)download(blob,'.png','image/png')
+    }catch{
+      if(button.isConnected&&dialog.open)error(Error('pngFail'))
+    }finally{
+      button.disabled=false
+      button.querySelector('span').textContent=t('graphPNG')
+    }
   }
   function exporting(type) {
     const {title,problem,mode,subject,example,prefs}=current
@@ -941,7 +1033,9 @@
         root.querySelector('.pl-section span').innerHTML=t(mode)+' '+icons(mode)
         updateEntry()
         preview($('pl-input'),$('pl-live'))
-        focus.focus(); return
+        focus.focus()
+        if(mode==='guide')offerTutorial()
+        return
       }
       case 'start': return start()
       case 'aiNode': return askNode()
@@ -956,6 +1050,7 @@
         return newProject({...result,problem:result.statement||value,mode:'tree',prefs:{}})
       }
       case 'whole':return readWhole()
+      case 'returnParts':if(partsReturn?.id===current.id)return partsReturn.reopen();return
       case 'example': return startExample(example(id))
       case 'prefs': return settings()
       case 'close': return dialog.close()
@@ -972,6 +1067,7 @@
         projects.delete(p.id);library()
       })
       case 'tips': return shortcutHelp()
+      case 'tutorial':return tutorial()
       case 'left':case 'right':case 'graph':return showSide(key)
       case 'undo':case 'redo': return undo(key==='redo')
       case 'add':case 'forward':case 'backward': return edit(null,key)
@@ -1000,6 +1096,7 @@
       case 'manual':return assistant()
       case 'prompt':return copy($('pl-prompt').value)
       case 'export':return exportVersion()
+      case 'png':return graphImage()
       case 'snippet':case 'full':case 'json':return exporting(key)
     }
   }

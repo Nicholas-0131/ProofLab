@@ -3,7 +3,8 @@ const assert = require('node:assert/strict')
 global.window = { katex: require('../universe/vendor/katex.min.js') }
 require('./core.js')
 require('./rules-integral.js')
-const { proveIntegral, ProofCore, katex } = window
+require('./solver.js')
+const { proveIntegral, ProofCore, ProofSolver, katex } = window
 
 const spoken = '如果 f 在从0到1上的导函数连续的，它在0到1上积分是0，那么证明存在一个0到1之间的数，使得0到C的积分也是0。'
 const tex = '设 f 在 [0,1] 上连续可微，且 $\\int_0^1 f(x)\\,dx=0$，证明存在 $c\\in(0,1)$ 使 $\\int_0^c f(x)\\,dx=0$。'
@@ -59,6 +60,24 @@ for (const [cases, space] of [[smooth, 'C^1'], [continuous, 'C']]) {
   const { counterexample, explanation, correction } = result
   assert.match(counterexample, /f\(x\)=2x-1.*c\(c-1\)/)
   render(counterexample)
+  const graph = ProofSolver.checked(correction.nodes)
+  assert.deepEqual(graph, correction.nodes)
+  assert.equal(graph.at(-1).type, 'conclusion')
+  const byId = Object.fromEntries(graph.map(n => [n.id, n]))
+  assert(byId.given.latex.includes('f\\in ' + space + '([0,1])'))
+  assert.equal(byId.endpoints.latex, 'f(0)f(1)>0')
+  assert.deepEqual(byId.intervals.from, ['given', 'endpoints'])
+  assert.deepEqual(byId.signs.from, ['primitive', 'intervals'])
+  assert.equal(byId.signs.latex, 'F(a)F(b)<0')
+  assert.equal(graph.at(-1).latex, '\\int_0^c f(x)\\,dx=0')
+  for (const node of graph) render(node.latex)
+  for (const texts of [correction.title, correction.subject, ...graph.flatMap(n => [n.title, n.text])]) {
+    assert.equal(texts.length, 3)
+    for (const text of texts) {
+      assert(text.trim())
+      ProofCore.parts(text).forEach((part, i) => i % 2 ? render(ProofCore.mathSource(part)) : assert(!part.includes('$')))
+    }
+  }
   for (const texts of [explanation, correction.statement, correction.change, correction.proof]) {
     assert.equal(texts.length, 3)
     for (const text of texts) {
