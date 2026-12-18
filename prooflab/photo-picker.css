@@ -23,6 +23,22 @@
 #pl-photo [aria-expanded=true] {cursor:zoom-out}
 #pl-photo [aria-expanded=true] #pl-photo-preview {max-height:none}
 .pl .pl-entry.pp-dropping {border-color:var(--blue);outline:2px dashed var(--blue);outline-offset:4px}
+dialog.pl.pp-editor {width:min(780px,96vw);max-height:96dvh}
+.pp-editor .pp-modes {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.pp-editor [data-edit=undo] {margin-left:auto}
+.pp-editor button[aria-pressed=true] {color:var(--inkblue);background:var(--wash);border-color:var(--blue)}
+.pp-editor #pp-tip {margin:10px 0;font-size:13px}
+.pp-editor .pp-stage {
+  display:grid;place-items:center;overflow:hidden;border-radius:7px;
+  padding:6px;background:var(--desk);border:1px solid var(--line);grid-template-columns:minmax(0,1fr)
+}
+.pp-editor canvas {
+  display:block;max-width:100%;max-height:53dvh;width:auto;height:auto;
+  cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none
+}
+.pp-editor .pl-muted {margin-top:9px}
+.pp-editor small {color:var(--dim);white-space:nowrap}
+.pp-editor .pl-actions {padding-top:10px}
 @media (pointer:coarse),(max-width:700px) {
   #pl-photo .pp-desktop {display:none}
   #pl-photo .pp-handheld {display:inline-flex}
@@ -32,4 +48,5 @@
 @media (max-width:390px) {
   #pl-photo .pp-tools {gap:5px}
   #pl-photo .pp-tools .pl-btn:not(.quiet) {font-size:12px;gap:4px;padding-inline:7px}
+  dialog.pp-editor .pp-modes .pl-btn {font-size:12px;padding-inline:8px}
 }

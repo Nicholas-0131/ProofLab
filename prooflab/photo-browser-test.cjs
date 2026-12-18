@@ -39,25 +39,41 @@ async function check(browser,url){
     assert.equal(await dialog.element().getAttribute('capture'),button===camera?'environment':null)
     await dialog.setFiles(photo)
   }
-  async function ready(){
+  async function ready(expected=[2048,512]){
     await preview.waitFor()
     const size=await preview.evaluate(async el=>{
       await el.decode()
       return [el.naturalWidth,el.naturalHeight]
     })
-    assert.deepEqual(size,[2048,512])
+    assert.deepEqual(size,expected)
+    return preview.getAttribute('src')
   }
-  function submitted(note='',given=''){
+  function submitted(note='',given='',readOnly=false){
     assert.equal(calls.length,1)
     const request=calls.pop()
     assert.equal(request.problem,note)
-    assert.equal(request.given,given)
+    assert.equal(request.given,readOnly?undefined:given)
+    assert.equal(request.readOnly===true,readOnly)
     assert.equal(request.section,undefined)
     assert.match(request.image,/^data:image\/jpeg;base64,/)
     assert(Buffer.from(request.image.split(',')[1],'base64').length<=1024*1024)
     assert(!JSON.stringify(request).includes('private-test-name'))
     const blocks=payload(request,false).messages.at(-1).content
     assert.equal(blocks[1].image_url.url,request.image)
+    return request
+  }
+  const edit=key=>$('[data-edit="'+key+'"]').click()
+  const canvas=$('.pp-editor canvas')
+  const openEditor=async()=>{
+    await $('[data-photo=edit]').click()
+    await $('.pp-editor small').filter({hasText:'×'}).waitFor()
+  }
+  async function drag(x,y,toX,toY){
+    const box=await canvas.boundingBox()
+    await page.mouse.move(box.x+box.width*x,box.y+box.height*y)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width*toX,box.y+box.height*toY,{steps:5})
+    await page.mouse.up()
   }
   try{
     url.searchParams.set('lang','zh')
@@ -159,6 +175,73 @@ async function check(browser,url){
     assert.equal(await input.inputValue(),original)
     await input.fill('')
 
+    // Native editor uses source pixels, even if scaled to a narrow viewport.
+    await select(choose,photo)
+    const localSource=await ready()
+    await openEditor()
+    await drag(.75,.875,.25,.125)
+    const cropped=await canvas.evaluate(c=>[c.width,c.height])
+    assert(Math.abs(cropped[0]-1024)<8&&Math.abs(cropped[1]-384)<8)
+    await edit('undo')
+    assert.equal(await canvas.evaluate(c=>c.width),2048)
+    await edit('mask')
+    await drag(.1,.1,.55,.55)
+    await page.keyboard.press('Control+Enter')
+    assert.equal(calls.length,0)
+    await edit('cancel')
+    assert.equal(await ready(),localSource)
+    await openEditor()
+    await drag(.75,.875,.25,.125)
+    await edit('mask')
+    await drag(.7,.15,.95,.55)
+    await edit('apply')
+    await $('.pp-editor').waitFor({state:'detached'})
+    const edited=await ready(cropped)
+    assert.notEqual(edited,localSource)
+    await openEditor()
+    await edit('undo')
+    await page.keyboard.press('Escape')
+    assert.equal(await ready(cropped),edited)
+    assert.equal(calls.length,0)
+
+    // Practice requests OCR only. The typed context and attempt stay local.
+    await $('[data-id=guide]').click()
+    await $('dialog[open] .pl-tour').waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await ready(cropped),edited)
+    await input.fill('附加问题')
+    await $('#pl-attempt').fill('本地尝试')
+    queue.push({transcription})
+    await click('start')
+    const corrected=$('dialog[open] textarea[name=question]')
+    await corrected.waitFor()
+    const request=submitted('','',true)
+    assert.equal(request.image,edited)
+    assert.doesNotMatch(JSON.stringify(request),/本地尝试|附加问题/)
+    assert(!JSON.stringify(request).includes(localSource))
+    const pixels=await page.evaluate(async src=>{
+      const img=new Image()
+      img.src=src
+      await img.decode()
+      const canvas=document.createElement('canvas')
+      canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+      const ctx=canvas.getContext('2d')
+      ctx.drawImage(img,0,0)
+      const read=(x,y)=>ctx.getImageData(x*canvas.width,y*canvas.height,1,1).data[0]
+      return [read(.85,.25),read(.05,.05)]
+    },request.image)
+    assert(pixels[0]<10&&pixels[1]>245)
+    assert.equal(await corrected.inputValue(),transcription+'\n\n附加问题')
+    await corrected.fill(transcription+'\n\n修订的小问')
+    await $('dialog[open] [type=submit]').click()
+    assert.equal(await input.inputValue(),transcription+'\n\n修订的小问')
+    assert(!await preview.isVisible())
+    await click('start')
+    await $('.pfc-node.pfc-type-goal').waitFor()
+    assert.match(await $('#pl-left').innerText(),/修订的小问/)
+    assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>window.ProofCore.storage()('getAll'))),/data:image|base64/)
+    await click('home')
+    await $('[data-id=tree]').click()
     await page.setViewportSize({width:375,height:812})
     const labels={zh:['从相册选择','拍照'],en:['Photos','Camera'],ja:['写真を選択','撮影']}
     for(const [lang,[gallery,take]] of Object.entries(labels)){
@@ -170,13 +253,20 @@ async function check(browser,url){
         await select(button,photo)
         await ready()
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+        if(button===camera){
+          await openEditor()
+          assert(await $('.pp-editor').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+          await edit('mask')
+          await drag(.05,.05,.3,.45)
+          await edit('cancel')
+        }
         await remove.click()
       }
     }
     assert.equal(calls.length,0)
     assert.equal(queue.length,0)
     assert.deepEqual(errors,[])
-    console.log('Photo upload, JPEG, solving, OCR correction, gallery and camera controls passed.')
+    console.log('Photo upload, local crop/redaction, undo, OCR-only practice, solving and mobile controls passed.')
   }finally{await page.close()}
 }
 

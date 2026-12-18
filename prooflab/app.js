@@ -21,9 +21,17 @@
   const area=(name,v='',attr='')=>`<textarea name="${name}" rows="3" maxlength="16000" ${attr}>${esc(v)}</textarea>`
   const muted=s=>`<p class="pl-muted">${s}</p>`
   let lang=document.documentElement.dataset.lang, pane='home', current=null, mode='tree', draft='', given='', prefs={}, active=[]
+  let attempt=''
   let canvas, historyBack=[], historyNext=[], toastTimer, modalSubmit, storageFailed=false, busy=false
   let picker,photo='',preparing=false,photoResult=null
-  const store=C.storage(), projects=new Map()
+  const sharedKey='prooflab.shared.v1'
+  function readShared() {
+    try{return sessionStorage.getItem(sharedKey)==='1'}catch{return false}
+  }
+  let temporary=readShared(), restarting=false, writes=Promise.resolve()
+  const shared=()=>temporary
+  const store=shared()?null:C.storage(), projects=new Map()
+  const versions=new WeakMap(), failedEdits=new Set()
   const example=id=>id===PracticeTour.example.id?PracticeTour.example:ProofExamples.find(x=>x.id===id)
   const graph=()=>current[current.mode]
   const nodes=()=>graph().nodes
@@ -80,11 +88,130 @@
     const r=dialog.getBoundingClientRect()
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close()
   })
-  function save(p=current) {
-    if(!p) return
-    p.updated=Date.now()
+  const storageText=key=>tr({
+    temporary:['仅在此标签页临时保存，刷新或关闭即清空。','Kept in this tab only. Refreshing or closing clears it.','このタブで一時保存中です。再読み込みやタブを閉じると消去されます。'],
+    erase:['从本次临时会话中删除这份证明？','Delete this proof from this temporary session?','この一時セッションからこの証明を削除しますか？'],
+    discard:['将清空此标签页中的临时内容和未保存的更改。继续吗？','Clear temporary work and unsaved changes in this tab?','このタブの一時データと未保存の変更を消去しますか？'],
+    stale:['其他标签页已修改或删除此证明，请刷新后查看。','Another tab changed or deleted this proof. Reload to see the latest version.','別のタブでこの証明が変更または削除されました。再読み込みしてください。'],
+    conflict:['其他标签页已修改或删除原稿。你的编辑已另存为副本。','Another tab changed or deleted the original. Your edits were saved as a copy.','別のタブで元の証明が変更または削除されたため、編集内容をコピーとして保存しました。']
+  }[key])
+  function storageLabel() {
+    return shared()?storageText('temporary'):t(storageFailed?'storage':'local')
+  }
+  function storageStatus(failed=false) {
+    storageFailed=failed||failedEdits.size>0
+    for(const el of root.querySelectorAll('[data-storage-label]'))el.textContent=storageLabel()
+  }
+  function rememberVersion(p,record=p) {
+    versions.set(p,{revision:record.localRevision,updated:record.updated})
     projects.set(p.id,p)
-    store('put',C.clone(p)).catch(()=>{storageFailed=true; toast('storage')})
+  }
+  // Each operation uses the revision committed by the preceding one. A failed
+  // operation never poisons the queue or turns a later deletion into a UI-only one.
+  function enqueue(operation) {
+    const pending=writes.then(operation)
+    writes=pending.catch(()=>{})
+    return pending
+  }
+  function save(p=current,kind='edit') {
+    if(!p||restarting) return
+    const manual=kind==='manual', originalId=p.id
+    if(kind==='edit'){
+      p.updated=Date.now()
+      projects.set(p.id,p)
+    }
+    if(shared()){
+      if(manual)toast(storageText('temporary'))
+      return
+    }
+    return enqueue(async()=>{
+      if(projects.get(p.id)!==p)return
+      const base=versions.get(p)
+      const viewOnly=kind==='view'||(manual&&base&&!failedEdits.has(p))
+      const {mode}=p
+      const project=C.clone(viewOnly?{id:p.id,mode,[mode]:{view:p[mode].view,selected:p[mode].selected}}:p)
+      let result
+      try {
+        result=await store('save',{base,project,viewOnly,copyTitle:tr(p.title)+' · '+t('copySuffix')})
+      } catch {
+        if(!viewOnly)failedEdits.add(p)
+        storageStatus(true)
+        toast('storage')
+        return
+      }
+      if(result?.stale){
+        if(manual)toast(storageText('stale'))
+        return
+      }
+      if(!viewOnly){
+        const {saved,conflict,latest}=result
+        if(conflict){
+          projects.delete(p.id)
+          if(latest)rememberVersion(latest)
+          if(partsReturn?.id===p.id)partsReturn.id=saved.id
+          p.id=saved.id
+          p.created=saved.created
+          if(tr(p.title)===tr(project.title))p.title=saved.title
+        }
+        p.localRevision=saved.localRevision
+        rememberVersion(p,saved)
+        failedEdits.delete(p)
+        if(conflict){
+          if(current===p){locationOf('project/'+p.id);tools()}
+          else if(pane==='library')library()
+          else if(pane==='home')home()
+          toast(storageText('conflict'))
+        }
+      }
+      storageStatus()
+      if(manual&&p.id===originalId&&current===p)toast('saved')
+    })
+  }
+  function removeProject(p) {
+    return enqueue(async()=>{
+      if(projects.get(p.id)!==p)return
+      if(!shared()){
+        let result
+        try {result=await store('remove',{project:{id:p.id},base:versions.get(p)})}
+        catch {storageStatus(true);throw Error('storage')}
+        if(result?.stale){
+          $('pl-error').textContent=storageText('stale')
+          return false
+        }
+      }
+      failedEdits.delete(p)
+      projects.delete(p.id)
+      storageStatus()
+      library()
+    })
+  }
+  async function restartStorage(next) {
+    if(restarting)return false
+    await writes
+    if((shared()&&projects.size||draft||given||attempt||photo||failedEdits.size)&&!confirm(storageText('discard')))return false
+    try {
+      if(next)sessionStorage.setItem(sharedKey,'1')
+      else sessionStorage.removeItem(sharedKey)
+    } catch {toast('storage');return false}
+    // Only the mode flag survives. Reload also drops pending callbacks, undo
+    // stacks and detached form elements which can contain private drafts.
+    restarting=true
+    temporary=next
+    stopAI()
+    projects.clear()
+    reset('home')
+    root.replaceChildren()
+    dialog.close()
+    dialog.replaceChildren()
+    locationOf('')
+    location.reload()
+    return true
+  }
+  async function setShared(next) {
+    return next===shared()||restartStorage(next)
+  }
+  async function clearPrivate() {
+    return shared()&&restartStorage(true)
   }
   function locationOf(route) {
     const url=new URL(location.href)
@@ -109,13 +236,17 @@
     if(data.recognized)p.recognized=data.recognized
     openProject(p)
   }
-  function openProject(p) {
+  function openProject(p,changed=false) {
+    const existing=projects.get(p.id), switching=current===existing
+    if(existing&&existing!==p)p=Object.assign(existing,p)
     // Keep projects created before the provider-neutral labels were introduced.
     if(p.source==='deepseek')p.source='ai'
     reset('work'); current=p
     active=graph().selected?.filter(id=>node(id))||[]
     if(!active.length) active=[(nodes().find(n=>current.mode==='guide'?n.type==='goal':n.from.length)||nodes()[0]).id]
-    save(); locationOf('project/'+p.id); workspace()
+    if(!existing||changed)save()
+    else if(switching)save(p,'view')
+    locationOf('project/'+p.id); workspace()
     if(p.mode==='guide')offerTutorial()
   }
   let shownTutorial=false
@@ -123,11 +254,11 @@
   function tutorial() {
     PracticeTour({dialog,modal,t,tr,math,icons,launch:data=>newProject({...data,example:data.id,selected:['known']})})
     shownTutorial=true
-    try{localStorage.setItem(tourKey,'seen')}catch{}
+    if(!shared())try{localStorage.setItem(tourKey,'seen')}catch{}
   }
   function offerTutorial() {
     if(shownTutorial)return
-    try{if(localStorage.getItem(tourKey)==='seen')return}catch{}
+    if(!shared())try{if(localStorage.getItem(tourKey)==='seen')return}catch{}
     if(!dialog.open)return tutorial()
     // A conversion dialog is still submitting. Show the tour after it closes.
     dialog.addEventListener('close',()=>{
@@ -363,30 +494,50 @@
   }
   function askNode(action='why',nextLevel) {
     const n=selected()
-    if(!n||!online())return
+    if(!n||active.length!==1||!online())return
     const guided=current.mode==='guide'
     const tasks=['why','recall','example','review','ask']
     if(guided)tasks.unshift('hint')
-    modal(t('aiNode'),muted(t('aiAskInfo'))+
+    modal(t(action==='review'?'aiReview':'aiNode'),'<b>'+math(n.title)+'</b>'+muted(t('aiAskInfo'))+
       field('type','<select id="pl-ai-task" name="task">'+options(tasks.map(k=>[k,t(k)]),action)+'</select>')+
+      '<p id="pl-ai-scope"></p>'+
       field('question','<textarea name="question" rows="3" id="pl-ai-question" maxlength="3000"></textarea>'),
       'aiSend',d=>{
+        const isHint=guided&&d.task==='hint', review=d.task==='review'
+        const level=guided?(isHint&&nextLevel?nextLevel:n.hint||1):undefined
+        if(isHint&&n.hintHistory?.[level-1]){
+          showHint(n,level)
+          return false
+        }
         const context=nodes().filter(m=>m.type==='hypothesis'||m.id===n.id||n.from.includes(m.id))
           .map(m=>({id:m.id,type:m.type,text:tr(m.text),latex:m.latex||'',reason:tr(m.detail),from:m.from}))
         const noteTitle=d.question.trim()||t(d.task)
-        const level=guided?(d.task==='hint'&&nextLevel?nextLevel:n.hint||1):undefined
-        const payload={problem:tr(current.problem),preferences:parameters(current.prefs),question:d.question,
+        const question=review&&!d.question.trim()?t('reviewQuestion'):d.question
+        const payload={problem:tr(current.problem),preferences:parameters(current.prefs),question,
           target:n.id,task:d.task,context,hintLevel:level}
         askAI('assist',payload,answer=>{
-          if(guided&&d.task==='hint'){n.hint=level;save();panels()}
-          const note={q:'AI · '+noteTitle,a:answer.message}
-          modal(t('aiNode'),'<div class="pl-copy">'+math(note.a)+'</div>'+muted(t('aiCaution')),'save',()=>change(list=>{
+          if(current===null||selected()!==n)return
+          if(isHint){
+            rememberHint(n,level,answer.message)
+            return showHint(n,level)
+          }
+          const note={q:'AI · '+noteTitle,a:answer.message,...(review?{kind:'review'}:{})}
+          modal(t(review?'aiReview':'aiNode'),(review?'<b>'+t('reviewScope')+'</b>':'')+
+            '<div class="pl-copy">'+math(note.a)+'</div>'+muted(t('aiCaution')),'save',()=>change(list=>{
             const dest=list.find(m=>m.id===n.id)
             ;(dest.notes||=[]).push(note)
           }))
         })
         return false
       })
+    const scope=()=>{
+      const review=$('pl-ai-task').value==='review'
+      $('pl-ai-scope').hidden=!review
+      $('pl-ai-scope').textContent=t('reviewScope')
+      $('pl-ai-question').placeholder=review?t('reviewQuestion'):''
+    }
+    $('pl-ai-task').onchange=scope
+    scope()
   }
   function localProof(value,assumptions,reason='',reply=null) {
     let result
@@ -442,9 +593,32 @@
         {dialog,modal,t,esc,math,readableMath,copy,outline,muted,error,repairLink,viewRepair,returning})
     }catch(e){stopAI();throw e}
   }
+  async function readPracticePhoto(value){
+    if(!online()||!ProofAI.vision)return toast('photoFailed')
+    const job=aiJob=new AbortController()
+    modal(t('readWait'),'<progress></progress>'+btn('close','cancel','','wide'))
+    try{
+      const result=await ProofAI.submit('prove',{problem:'',image:photo,language:lang,readOnly:true},job.signal)
+      if(job.signal.aborted||!dialog.open)return
+      const text=[result.transcription,value].filter(Boolean).join('\n\n')
+      if(text.length>16000)throw Error('aiLength')
+      modal(t('photoTitle'),muted(t('reviewPhoto'))+area('question',text,'required'), 'apply',d=>{
+        if(!d.question.trim())throw Error('invalid')
+        picker.clear()
+        draft=d.question.trim()
+        const source=$('pl-input')
+        source.value=draft
+        preview(source,$('pl-live'))
+      })
+    }catch(e){
+      if(job.signal.aborted||!dialog.open)return
+      modal(t('unresolved'),muted(t(['aiQuota','aiBusy','aiLength','aiTimeout'].includes(e.message)?e.message:'photoFailed'))+btn('close','close','','wide'))
+    }finally{if(aiJob===job)aiJob=null}
+  }
   function start() {
     if(busy||aiJob||preparing)return
     const value=draft.trim()
+    if(mode==='guide'&&photo)return readPracticePhoto(value)
     if(mode==='tree'&&photo){
       if(!online()||!ProofAI.vision)return toast('photoFailed')
       photoResult=null
@@ -481,30 +655,34 @@
         adopt(result,value,assumptions)
       },statement)
     }
-    const ex=ProofExamples.find(x=>[...x.title,...x.problem].includes(value))
-    if(ex&&!given.trim()) return startExample(ex)
-    const [problem,...steps]=value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean)
+    // A blank line is part of the problem. Only the optional attempt belongs
+    // in a separate draft, out of the exercise, its hints and its export.
+    const ex=!given.trim()&&ProofExamples.find(x=>[...x.title,...x.problem].includes(value))
+    if(ex&&!attempt.trim()) return startExample(ex)
     const makeNode=(text,type='deduction')=>{
-      const formula=/^\\[a-z]/i.test(text)&&!text.includes('$')
+      const formula=!text.includes('\n')&&text.length<=15998&&/^\\[a-z]/i.test(text)&&problemText(text)!==text
       const title=type==='goal'||formula||text.includes('$')?t(type):text.slice(0,30)
       return {id:C.id(),title,text:formula?'$'+text+'$':text,from:[],type,
         latex:formula?text:'',pending:type!=='hypothesis'}
     }
-    const hypotheses=given.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>makeNode(s,'hypothesis'))
-    const data=hypotheses
-    const statement=makeNode(problem,'goal')
-    const project={id:C.id(),title:problem.slice(0,64),created:Date.now(),prefs:{...prefs},problem:statement.text,mode}
-    if(steps.length) {
-      // Keep the pasted steps as a separate draft, outside the exercise.
-      const tree=[...C.clone(hypotheses),...steps.map(s=>makeNode(s)),C.clone(statement)]
+    const hypotheses=ex?C.clone(ex.nodes.filter(n=>n.type==='hypothesis')):
+      given.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>makeNode(s,'hypothesis'))
+    const statement=ex?C.clone(ex.nodes.find(n=>n.type==='goal')):makeNode(value,'goal')
+    const project={id:C.id(),title:ex?ex.title:value.slice(0,64),created:Date.now(),prefs:{...prefs},
+      problem:ex?ex.problem:statement.text,mode,...(ex?{example:ex.id,subject:ex.subject}:{})}
+    if(hypotheses.length+(attempt.trim()?2:1)>300)return toast('tooManyGiven')
+    if(attempt.trim()) {
+      const paragraphs=attempt.trim().split(/\n\s*\n/).map(s=>s.trim())
+      const steps=(paragraphs.length+hypotheses.length<300?paragraphs:[attempt.trim()]).map(s=>makeNode(s))
+      const tree=[...C.clone(hypotheses),...steps,C.clone(statement)]
       C.order(tree)
-      project.tree={nodes:tree}
+      project.tree={nodes:tree,draft:true,selected:[steps[0].id]}
     }
-    data.push(statement)
+    const data=[...hypotheses,statement]
     C.order(data)
     project[mode]={nodes:data,selected:[statement.id]}
     openProject(project)
-    draft='';given=''
+    draft='';given='';attempt=''
   }
   function preview(source,box,formula=false) {
     const s=source.value.trim()
@@ -518,7 +696,7 @@
       }
     }
     box.hidden=!s||(!formula&&!/[$\\]/.test(s))
-    if(!box.hidden) box.innerHTML=formula||(!s.includes('$')&&/^\\[a-z]/i.test(s))?symbol(s):math(s)
+    if(!box.hidden) box.innerHTML=formula||(!s.includes('\n')&&!s.includes('$')&&/^\\[a-z]/i.test(s))?symbol(s):math(s)
   }
   const libraryButton=()=>btn('library','library','library','quiet')
   function modeSelect() {
@@ -527,14 +705,15 @@
   }
   function updateEntry() {
     const tree=mode==='tree', checking=tree&&aiState===null
-    picker?.setEnabled(tree&&online()&&ProofAI.vision)
-    const label=tree?(checking?'loading':photo?'photoSolve':'solve'):'practiceStart'
+    picker?.setEnabled(!!photo||online()&&ProofAI.vision)
+    const label=tree?(checking?'loading':photo?'photoSolve':'solve'):photo?'readOnly':'practiceStart'
     $('pl-input').placeholder=t(photo?'photoNote':'hintInput')
     root.querySelector('[data-act=start]').outerHTML=btn('start',label,'arrow','primary reverse',checking||preparing?'disabled':'')
-    $('pl-help').textContent=t(!tree?'guideInput':online()?'aiHelpDirect':checking?'inputTip':'helpInput')
+    $('pl-help').textContent=t(!tree?(photo?'practicePhoto':'guideInput'):online()?'aiHelpDirect':checking?'inputTip':'helpInput')
     if(!tree)$('pl-help').insertAdjacentHTML('beforeend',
       '<button type="button" class="pl-tour-entry" data-act="tutorial">'+icons('tips')+t('tutorial')+'</button>')
     $('pl-try').hidden=!tree
+    $('pl-attempt-field').hidden=tree
   }
   function home() {
     reset('home'); locationOf('')
@@ -552,6 +731,12 @@
               <textarea id="pl-given" maxlength="16000" rows="2" placeholder="${t('givenHint')}">${esc(given)}</textarea>
               <div id="pl-given-preview" class="pl-preview" hidden></div>
             </details>
+            <div id="pl-attempt-field" hidden>
+              <label class="pl-field"><span>${t('attempt')}</span>
+                <textarea id="pl-attempt" rows="2" maxlength="16000" placeholder="${t('attemptHint')}">${esc(attempt)}</textarea>
+              </label>
+              <div id="pl-attempt-preview" class="pl-preview" hidden></div>
+            </div>
             <div class="pl-entry-row">${modeSelect()}<button data-act="start"></button></div>
           </div>
           <p id="pl-help" class="pl-help" aria-live="polite"></p>
@@ -566,8 +751,9 @@
       <div class="pl-grid">${ProofExamples.map(ex=>`<button class="pl-example" data-act="example" data-id="${ex.id}" title="${txt(ex.problem)}">
         ${A.illustration(ex.id)}<span><small>${txt(ex.subject)}</small><strong>${txt(ex.title)}</strong></span>${icons('out')}</button>`).join('')}</div></section>
       ${projects.size?`<section><div class="pl-section"><h2>${t('recent')}</h2>${libraryButton()}</div>${rows(byDate().slice(0,3),false)}</section>`:''}
-      <div class="pl-foot">${btn('import','import','import','quiet')}<span>${t(storageFailed?'storage':'local')}</span></div>
+      <div class="pl-foot">${btn('import','import','import','quiet')}<span data-storage-label>${storageLabel()}</span></div>
     </div>`
+    if(window.ProofAccount)root.querySelector('.pl-top').append(ProofAccount.button())
     const editor=$('pl-input')
     picker=ProofPhoto.mount({container:$('pl-photo'),editor,lang,onChange:state=>{
       photo=state.image;preparing=state.busy;photoResult=null
@@ -580,6 +766,11 @@
       preview(editor,$('pl-live'))
     }
     preview($('pl-given'),$('pl-given-preview'))
+    $('pl-attempt').oninput=e=>{
+      attempt=e.target.value
+      preview(e.target,$('pl-attempt-preview'))
+    }
+    preview($('pl-attempt'),$('pl-attempt-preview'))
     let typed
     editor.oninput=()=>{draft=editor.value; clearTimeout(typed); typed=setTimeout(()=>{if($('pl-live')) preview(editor,$('pl-live'))},100)}
     editor.oninput()
@@ -592,7 +783,7 @@
     return [...C.audit(v.nodes).values()].some(Boolean)?'active':'waiting'
   }
   function rows(items,controls=true) {
-    if(!items.length) return muted(t(projects.size?'empty':'blank'))
+    if(!items.length) return muted(!projects.size&&shared()?storageText('temporary'):t(projects.size?'empty':'blank'))
     return items.map(p=>`<div class="pl-project">
       <button class="pl-open" data-act="open" data-id="${p.id}">${icons(p.mode)}<span><strong>${math(p.title)}</strong><small>${txt(p.subject)||t('custom')} · ${t(status(p))} · ${new Date(p.updated).toLocaleDateString(lang)}</small></span></button>
       ${controls?['rename','duplicateProject','removeProject'].map((key,i)=>btn(key,['rename','duplicateProject','remove'][i],['edit','copy','remove'][i],'square quiet',`data-id="${p.id}"`)).join(''):icons('arrow')}
@@ -605,7 +796,8 @@
       <div class="pl-section"><h1>${t('library')}</h1>${btn('home','create','add','primary')}</div>
       <div class="pl-row"><input type="search" id="pl-find" placeholder="${t('search')}" aria-label="${t('search')}">
       <select id="pl-filter" aria-label="${t('subject')}">${options([['',t('all')],...labels.map(s=>[s,s])],'')}</select></div>
-      <div id="pl-results"></div>${muted(t(storageFailed?'storage':'local'))}</section>`
+      <div id="pl-results"></div><p class="pl-muted" data-storage-label>${storageLabel()}</p></section>`
+    if(window.ProofAccount)root.querySelector('.pl-library .pl-bar').append(ProofAccount.button())
     function show() {
       const q=$('pl-find').value.trim().toLowerCase(), f=$('pl-filter').value
       $('pl-results').innerHTML=rows(byDate().filter(p=>(!f||(tr(p.subject)||t('custom'))===f)&&
@@ -693,9 +885,9 @@
     </section>`
     const v=graph()
     canvas=createProofCanvas($('pl-canvas'),{
-      select:ids=>{active=ids;v.selected=ids;panels();tools();save()},
+      select:ids=>{active=ids;v.selected=ids;panels();tools();save(current,'view')},
       edit:id=>edit(node(id)),
-      view:view=>{v.view=view; save()},
+      view:view=>{v.view=view;save(current,'view')},
       move:positions=>change(list=>list.forEach(n=>{if(positions[n.id])Object.assign(n,positions[n.id])})),
       connect:(a,b)=>link([a],b)
     })
@@ -748,7 +940,7 @@
     $('pl-mobile').innerHTML=btn('left','problem','left')+btn('graph','diagram','tree')+btn('right','details','right')+
       (guided?btn('tutorial','tutorial','tips'):'')+
       (readable?btn('whole','fullProof','library'):'')
-    const origin=ex?'demo':current.source==='ai'?'aiDraft':current.source==='model'?'modelProof':current.source==='rules'?'autoProof':'offline'
+    const origin=v.draft?'attemptTitle':ex?'demo':current.source==='ai'?'aiDraft':current.source==='model'?'modelProof':current.source==='rules'?'autoProof':'custom'
     left.innerHTML=`<div class="pl-bar"><span class="pl-caption">${guided?'MathGuide':'ProofTree'} · ${t(origin)}</span>${btn('left','left','left','square quiet')}</div>
       ${current.recognized?'<b>'+t('photoTitle')+'</b>':''}
       <div class="pl-copy">${current.recognized?readableMath(current.problem):math(current.problem)}</div>
@@ -757,6 +949,7 @@
       ${caution()}
       ${partsReturn?.id===current.id?btn('returnParts','returnParts','back','wide'):''}
       ${guided?btn('tutorial','tutorial','tips','wide pl-practice-help'):''}
+      ${guided&&current.tree?.draft?btn('attempt','openAttempt','edit','wide'):''}
       ${readable?btn('whole','whole','library','wide'):''}
       <div class="pl-bar"><strong>${t('outline')} · ${nodes().length}</strong>${btn('prefs','prefs','prefs','square quiet')}</div>
       <div class="pl-steps">${C.order(nodes()).map((item,i)=>`<button data-act="focus" data-id="${item.id}" class="${active.includes(item.id)?'on':''}">
@@ -764,7 +957,7 @@
         </button>`).join('')}</div>
       ${guided?'':btn('read',v.read?'read':'markRead','check',v.read?'on wide':'quiet wide')}
       ${!ex&&!guided&&!current.source?muted(t('noteTree')):''}
-      ${muted(t(storageFailed?'storage':'local'))}`
+      <p class="pl-muted" data-storage-label>${storageLabel()}</p>`
     left.scrollTop=oldScroll
     right.innerHTML=`<div class="pl-bar"><strong>${t('details')}</strong>${btn('right','right','right','square quiet')}</div>
       ${active.length>1?`<p>${t('many')} · ${active.length}</p>`:n?nodeDetails(n,ex):muted(t('chooseNode'))}
@@ -774,9 +967,11 @@
         ${active.length&&nodes().some(x=>x.type==='goal'&&!active.includes(x.id))?btn('connect','connect','arrow'):''}
         ${online()&&n&&active.length===1?btn('aiNode','aiNode','manual','primary'):''}
         ${n&&active.length===1?btn('checkOne','checkOne','check'):''}
+        ${n&&active.length===1?reviewButton():''}
         ${active.length&&nodes().length>active.length?btn('delete','remove','remove','quiet danger'):''}
       </div>
-      ${n&&active.length===1?(n.notes||[]).map(note=>`<details><summary>${t('notes')}</summary><b>${txt(shownNote(note).q)}</b><p>${math(note.a)}</p></details>`).join(''):''}
+      ${n&&active.length===1?(n.notes||[]).map(note=>`<details><summary>${t(note.kind==='review'?'aiReview':'notes')}</summary>
+        ${note.kind==='review'?muted(t('reviewScope')):''}<b>${txt(shownNote(note).q)}</b><p>${math(note.a)}</p></details>`).join(''):''}
       <details class="pl-advanced"><summary>${t('moreOptions')}</summary>${btn('manual','manual','manual','wide')}</details>`
     right.scrollTop=0
     for(const side of ['left','right']) {
@@ -803,18 +998,33 @@
         ${btn('fold',n.collapsed?'expand':'fold','tree','quiet wide')}</div>`:''}
       ${current.mode==='guide'?`<select id="pl-branch" aria-label="${t('branch')}">${options(['','stuck','flaw','need','abandon'].map(k=>[k,t(k||'active')]),n.branch||'')}</select>`:''}
       ${current.mode==='tree'&&demo?.mistake&&n.type==='conclusion'?`<details><summary>${t('mistake')}</summary>${math(demo.mistake)}</details>`:''}
-      ${current.mode==='guide'&&(n.type==='goal'||n.pending)?hintBox(n,ex):''}
+      ${current.mode==='guide'&&(n.type==='goal'||n.pending||n.hint)?hintBox(n,ex):''}
     </div>`
   }
   function hintBox(n,ex) {
     const level=n.hint||0
-    const hints=n.id==='g'&&ex?ex.hints:[]
+    const hints=Array.from({length:level},(_,i)=>n.hintHistory?.[i]||(n.id==='g'&&ex&&ex.hints[i]))
+    const names=t('hintNames').split(',')
     return `<div class="pl-hints">
       <div class="pl-bar"><b>${icons('hint')} ${t('hint')}</b><span>${level} / 5</span></div>
       <div class="pl-meter">${[1,2,3,4,5].map(k=>`<i class="${k<=level?'on':''}"></i>`).join('')}</div>
-      ${hints.slice(0,level).map((hint,i)=>`<details ${i===Math.min(level,4)-1?'open':''}><summary>${i+1}. ${t('hintNames').split(',')[i]}</summary>${math(hint)}</details>`).join('')}
-      ${btn('hint',level>=4?'solution':level?'nextHint':'hint','hint','wide')}
+      ${hints.map((hint,i)=>hint?`<details ${i===level-1?'open':''}><summary>${i+1}. ${names[i]}</summary>${math(hint)}</details>`:'').join('')}
+      ${n.hintHistory?.some(Boolean)?muted(t('hintKept')):''}
+      ${btn('hint',level===5?'reopenSolution':level===4?'solution':level?'nextHint':'hint','hint','wide')}
       </div>`
+  }
+  function rememberHint(n,level,text) {
+    if(text){
+      n.hintHistory||=[]
+      n.hintHistory[level-1]=text
+    }
+    n.hint=Math.max(n.hint||0,level)
+    save()
+    panels()
+  }
+  function showHint(n,level) {
+    modal(t('hintNames').split(',')[level-1],'<div class="pl-copy">'+math(n.hintHistory[level-1])+
+      '</div>'+muted(t('hintKept'))+btn('close','close','','wide'))
   }
   function change(editFn,sel=active) {
     const v=graph(), revised=C.clone(v.nodes)
@@ -888,6 +1098,9 @@
       C.invalidate(list,affected.map(n=>n.id))
     },[]))
   }
+  function reviewButton() {
+    return btn('review',online()?'aiReview':'manualReview','manual','wide')
+  }
   function check(target) {
     const report=C.audit(nodes(),target)
     change(list=>list.forEach(n=>{
@@ -896,10 +1109,15 @@
         n.status=n.report?'issue':'linked'
       }
     }))
-    const issues=[...report.entries()].filter(([,r])=>r)
-    modal(t(target?'checkOne':'check'),muted(t('disclaimer'))+(issues.length?
-      issues.map(([id,r])=>`<p><b>${id?math(node(id).title):t('problem')}</b><br>${t(r)}</p>`).join(''):
-      `<strong>${t('ok')}</strong>`))
+    // noPath also has a legacy summary key. Display each affected goal once.
+    const issues=[...report].filter(([id,r])=>r&&(id||r!=='noPath'))
+    const n=active.length===1&&selected()
+    const summary=issues.length?issues.map(([id,r])=>id?
+      `<div><button type="button" class="pl-link" data-act="inspect" data-id="${id}">
+        <b>${math(node(id).title)}</b>${icons('arrow')}</button><p>${t(r)}</p></div>`:
+      `<p><b>${t('problem')}</b><br>${t(r)}</p>`).join(''):`<strong>${t('ok')}</strong>`
+    modal(t(target?'checkOne':'check'),summary+'<p>'+t('disclaimer')+'</p>'+
+      (n?'<div class="pl-reason"><b>'+t('selectedStep')+'</b>'+math(n.title)+'</div>'+reviewButton():''))
   }
 
   function switchMode() {
@@ -921,13 +1139,13 @@
               n.type='goal'; n.text=given?.text||current.problem; n.title=given?.title||t('goal')
               n.latex=given?.latex||''; n.detail=''; n.from=[]
             } else n.from=n.from.filter(id=>exercise.some(x=>x.id===id))
-            for(const key of ['x','y','notes','report','status','hint','branch','collapsed']) delete n[key]
+            for(const key of ['x','y','notes','report','status','hint','hintHistory','branch','collapsed']) delete n[key]
           }
           if(!exercise.some(n=>n.type==='goal')) exercise.push({type:'goal',id:C.id(),text:current.problem,title:t('goal'),from:[]})
-          current.guide={nodes:exercise};current.mode='guide';openProject(current)
+          current.guide={nodes:exercise};current.mode='guide';openProject(current,true)
         })
     } else {
-      modal('ProofTree',muted(t('treeInfo'))+(current.tree?btn('readRef','readRef','tree'):''),'organize',()=>{
+      modal('ProofTree',muted(t('treeInfo'))+(current.tree?btn('readRef',current.tree.draft?'openAttempt':'readRef','tree'):''),'organize',()=>{
         const result=C.clone(C.order(nodes()))
         const audit=C.audit(result)
         for(const n of result) {
@@ -940,27 +1158,28 @@
           fresh.id=C.id();fresh.created=Date.now()
           fresh.title=tr(current.title)+' · '+t('copySuffix')
         }
-        openProject(C.clone(fresh))
+        openProject(C.clone(fresh),true)
       })
     }
   }
   async function hint() {
     if(current.mode!=='guide') return
     const n=selected()
-    if(!n || (n.type!=='goal'&&!n.pending)) return
+    if(!n||active.length!==1||(n.type!=='goal'&&!n.pending&&!n.hint)) return
     const ex=n.id==='g'&&example(current.example), next=Math.min(5,(n.hint||0)+1)
     const project=current
-    if(next===5 && (ex||current.tree?.nodes.some(m=>m.id===n.id&&m.type==='conclusion'))) {
+    if(n.hintHistory?.[next-1])return showHint(n,next)
+    if(next===5 && (ex||(!current.tree?.draft&&current.tree?.nodes.some(m=>m.id===n.id&&m.type==='conclusion')))) {
       const answer=ex?(await reference(ex.id)).nodes:current.tree.nodes
       if(current!==project||selected()!==n) return
-      n.hint=5; save();panels()
+      if(n.hint!==5)rememberHint(n,5)
       modal(t('reference'),outline(answer))
     } else {
       if(!ex){
         if(online())return askNode('hint',next)
         return toast('noResult')
       }
-      n.hint=next;save();panels()
+      rememberHint(n,next)
     }
   }
 
@@ -970,6 +1189,7 @@
     const opt=n?actions:guided?['ask','review']:['generate']
     const choose=preselect||(n&&n.type!=='goal'?guided?'ask':'why':opt[0])
     modal(t('manual'),muted(t('how'))+field('type',`<select name="task" id="pl-task">${options(opt.map(k=>[k,t(k)]),choose)}</select>`)+
+      '<p id="pl-review-scope" hidden>'+t('reviewScope')+'</p>'+
       field('question',area('question','','id="pl-question"'))+
       `<details><summary>${t('preview')}</summary><textarea rows="6" id="pl-prompt" readonly></textarea></details>`+
       btn('prompt','prompt','copy','wide')+field('reply','<textarea rows="5" name="answer" id="pl-reply" required maxlength="2000000"></textarea>'),
@@ -985,8 +1205,9 @@
         }
         if(d.answer.length>16000) throw Error('invalid')
         const dest=n||nodes()[0]
-        const note={q:d.question.trim()||t(d.task),a:d.answer.trim()}
-        modal(t('preview'),math(note.a),'save',()=>change(list=>{
+        const review=d.task==='review'
+        const note={q:d.question.trim()||t(d.task),a:d.answer.trim(),...(review?{kind:'review'}:{})}
+        modal(t('preview'),(review?'<b>'+t('reviewScope')+'</b>':'')+math(note.a),'save',()=>change(list=>{
           const dst=list.find(x=>x.id===dest.id)
           ;(dst.notes||=[]).push(note)
         }))
@@ -994,11 +1215,17 @@
       })
     function generatePrompt() {
       const task=$('pl-task').value
+      $('pl-review-scope').hidden=task!=='review'
       const pref=current.prefs
       const settings=parameters(pref)
-      const context=nodes().filter(m=>m.type==='hypothesis'||m.type==='goal'||n?.id===m.id||n?.from.includes(m.id)||m.from.includes(n?.id))
+      const context=nodes().filter(m=>m.type==='hypothesis'||n?.id===m.id||n?.from.includes(m.id)||
+        (task!=='review'&&(m.type==='goal'||m.from.includes(n?.id))))
         .map(m=>({id:m.id,type:m.type,title:tr(m.title),text:tr(m.text),latex:m.latex,reason:tr(m.detail),from:m.from,pending:m.pending}))
       const payload={problem:tr(current.problem),preferences:settings,target:n?.id,context,history:n?.notes?.slice(-3).map(shownNote),question:$('pl-question').value}
+      if(task==='review'){
+        delete payload.history
+        if(!payload.question.trim())payload.question=t('reviewQuestion')
+      }
       const format='A node is {"id":"a","type":"hypothesis","title":"...","text":"...","latex":"x","detail":"...","from":[]}. Types: '+C.types.join(', ')+'. Unique ASCII ids. from = joint premises pointing towards this conclusion. No cycles. Use $...$ in prose. Escape JSON backslashes.'
       let instruction='Respond in '+tr(['Simplified Chinese','English','Japanese'])+'. '+t(task)+'. Do not invent assumptions or results. Respect excluded methods. State gaps explicitly. Never claim formal verification. '
       if(task==='generate') instruction+='Build one proof with 5-10 nodes. Return only JSON {"title":"...","problem":"...","nodes":[...]}. '+format
@@ -1040,7 +1267,7 @@
     const expand=nodes().some(n=>n.collapsed)?
       '<label><input type="checkbox" id="pl-expand-png" checked>'+t('expandPNG')+'</label>':''
     modal(t('export'),'<div class="pl-image-export">'+btn('png','graphPNG','tree','primary wide')+
-      muted(t('pngInfo'))+expand+'</div>'+muted(t('current'))+btn('json','backup','export','wide')+
+      muted(t('pngInfo'))+expand+'</div>'+muted(t('current'))+(window.ProofAccount?btn('saveCloud','cloudSave','library','wide'):'')+btn('json','backup','export','wide')+
       `<h3>LaTeX</h3><label><input type="checkbox" id="pl-explain" checked>${t('include')}</label>`+
       btn('snippet','snippet','copy','wide')+btn('full','full','export','wide')+
       '<textarea rows="6" readonly id="pl-source" hidden></textarea>')
@@ -1119,10 +1346,8 @@
         x.id=C.id(); x.created=Date.now(); x.title=tr(x.title)+' · '+t('copySuffix')
         save(x);library();return
       }
-      case 'removeProject': return modal(t('remove'),muted(t('erase'))+`<b>${math(p.title)}</b>`,'remove',async()=>{
-        if(!storageFailed) await store('delete',p.id)
-        projects.delete(p.id);library()
-      })
+      case 'removeProject': return modal(t('remove'),muted(shared()?storageText('erase'):t('erase'))+
+        `<b>${math(p.title)}</b>`,'remove',()=>removeProject(p))
       case 'tips': return shortcutHelp()
       case 'tutorial':return tutorial()
       case 'left':case 'right':case 'graph':return showSide(key)
@@ -1144,15 +1369,22 @@
         n.collapsed=!n.collapsed
       })
       case 'read':graph().read=!graph().read;save();panels();return
-      case 'focus':active=[id];update();canvas.focus(id);showSide('graph');save();return
+      case 'focus':active=[id];update();canvas.focus(id);showSide('graph');save(current,'view');return
       case 'check':return check()
       case 'checkOne':return check(active[0])
+      case 'review':return online()?askNode('review'):assistant('review')
+      case 'inspect':dialog.close();return act('focus',id)
       case 'hint':return hint()
       case 'switch':return switchMode()
-      case 'readRef':dialog.close();current.mode='tree';return openProject(current)
+      case 'attempt':case 'readRef':dialog.close();current.mode='tree';return openProject(current)
       case 'manual':return assistant()
       case 'prompt':return copy($('pl-prompt').value)
       case 'export':return exportVersion()
+      case 'saveCloud': {
+        const snapshot=cloudCopy(current)
+        dialog.close()
+        return ProofAccount.save(snapshot.data,snapshot.title)
+      }
       case 'png':return graphImage()
       case 'snippet':case 'full':case 'json':return exporting(key)
     }
@@ -1163,7 +1395,7 @@
     if(b) run(b.dataset.act,b.dataset.id)
   })
   document.addEventListener('keydown',event=>{
-    if(event.isComposing) return
+    if(event.isComposing||$('pl-account')?.open) return
     const ctrl=event.ctrlKey||event.metaKey, k=event.key.toLowerCase()
     if(ctrl&&k==='enter') {
       if(dialog.open&&modalSubmit){event.preventDefault();$('pl-form').requestSubmit()}
@@ -1172,7 +1404,7 @@
     }
     if(dialog.open||pane!=='work'||event.target.closest('input,textarea,select,[contenteditable],math-field'))return
     if(ctrl&&k==='z'){event.preventDefault();undo(event.shiftKey)}
-    else if(ctrl&&k==='s'){event.preventDefault();save();toast(storageFailed?'storage':'saved')}
+    else if(ctrl&&k==='s'){event.preventDefault();save(current,'manual')}
     else if(!ctrl&&!event.altKey) {
       if(k==='n')run('add')
       if(k==='f')canvas.fit()
@@ -1192,9 +1424,23 @@
     else if(pane==='library')library()
     else home()
   })
+  // A cloud copy is an explicit snapshot of the visible version. Never send
+  // a browser DB record, photos, private Q&A, hidden solutions or another draft.
+  function cloudCopy(p){
+    const {title,problem,subject,example,source,mode}=p
+    const data=C.read(JSON.stringify({title,problem,mode,subject,example,source,
+      nodes:p[mode].nodes.map(({notes,hintHistory,...n})=>n)}))
+    return {id:p.id,title:tr(p.title).slice(0,240),updated:p.updated,data}
+  }
+  window.ProofAccount?.init({lang,api:ProofAI.accountApi,shared,setShared,clearPrivate,
+    projects:()=>byDate().map(cloudCopy),
+    open:data=>newProject(C.read(JSON.stringify(data)))})
+  document.addEventListener('prooflab:account',checkService)
   try {
-    const stored=await store('getAll')
-    stored.forEach(p=>projects.set(p.id,p))
+    if(!shared()){
+      const stored=await store('getAll')
+      stored.forEach(p=>rememberVersion(p))
+    }
   } catch {storageFailed=true;toast('storage')}
   const match=location.hash.match(/^#project\/([\w-]+)$/)
   if(match&&projects.has(match[1])) openProject(projects.get(match[1]))

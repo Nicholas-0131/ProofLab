@@ -24,11 +24,18 @@ function previousUsage(n) {
 // OSS V4. All path and query components here are generated locally and
 // contain only unreserved characters, separators and the append subresource.
 async function request(db, n, signal, position, body) {
+  const path = '/prooflab-quota/' + dayLabel(n) + '.log'
+  return ossRequest(db, path, body?'POST':'GET', body?'append&position='+position:'', body, signal)
+}
+
+export async function quotaUsage(db, now=Date.now()){
+  const today=dayOf(now), log=await readLog(db,today,AbortSignal.timeout(7000))
+  return {used:Math.min(limit,previousUsage(today)+log.rows.length),limit}
+}
+
+export async function ossRequest(db,path,method,query,body,signal) {
   const {bucket, accessKeyId, accessKeySecret, securityToken} = db
   const host = bucket + '.oss-' + region + '.aliyuncs.com'
-  const path = '/prooflab-quota/' + dayLabel(n) + '.log'
-  const method = body ? 'POST' : 'GET'
-  const query = body ? 'append&position=' + position : ''
   const timestamp = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '')
   const scope = [timestamp.slice(0, 8), region, 'oss', 'aliyun_v4_request']
   const headers = {

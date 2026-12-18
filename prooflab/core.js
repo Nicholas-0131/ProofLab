@@ -42,30 +42,36 @@
   }
   const rootTypes = ['hypothesis','definition','theorem']
   function audit(nodes,target) {
-    const issues = new Map(), byId = new Map(nodes.map(n=>[n.id,n]))
-    const inspect = n => {
-      if(issues.has(n.id)) return
+    const sorted = order(nodes), issues = new Map()
+    const hasHypothesis=sorted.some(n=>n.type==='hypothesis')
+    const fromHypothesis=new Set()
+    let hasGoal=false
+    // A path to one goal says nothing about the other goals. Compute ancestry
+    // before filtering to a single step, so both checks see the same premises.
+    for(const n of sorted) {
+      const goal=n.type==='conclusion'||n.type==='goal'
+      if(goal) hasGoal=true
+      if(n.type==='hypothesis'||n.from.some(id=>fromHypothesis.has(id))) fromHypothesis.add(n.id)
       let issue=''
       if(n.pending || n.branch) issue='unfinished'
       else if (!rootTypes.includes(n.type) && !n.from.length) issue='missing'
       else if (n.from.length && n.type==='hypothesis') issue='derived'
       else if (n.from.some(x=>issues.get(x))) issue='gap'
+      else if(goal && hasHypothesis && !fromHypothesis.has(n.id)) issue='noPath'
       issues.set(n.id,issue)
     }
-    const sorted = order(nodes)
-    sorted.forEach(inspect)
-    const reachable = new Set()
-    function mark(n) {
-      if(!n || reachable.has(n.id)) return
-      reachable.add(n.id)
-      n.from.forEach(x=>mark(byId.get(x)))
+    if(target) {
+      if(!issues.has(target))return new Map([['','noGoal']])
+      const reachable=new Set([target])
+      for(const n of sorted.reverse()) {
+        if(reachable.has(n.id)) n.from.forEach(id=>reachable.add(id))
+        else issues.delete(n.id)
+      }
     }
-    if (target) mark(byId.get(target))
-    else sorted.filter(n=>['conclusion','goal'].includes(n.type)).forEach(mark)
-    if(!target && !reachable.size) issues.set('', 'noGoal')
-    if(!target && sorted.some(n=>n.type==='hypothesis') &&
-      !sorted.some(n=>n.type==='hypothesis' && reachable.has(n.id))) issues.set('', 'noPath')
-    if(target) for(const k of issues.keys()) if(!reachable.has(k)) issues.delete(k)
+    // A good individual step does not fix a graph with no goal. Preserve
+    // the legacy global path indicator for callers that check get('').
+    if(!hasGoal) issues.set('', 'noGoal')
+    else if(!target&&[...issues.values()].includes('noPath')) issues.set('', 'noPath')
     return issues
   }
 
@@ -85,8 +91,13 @@
     if(Number.isFinite(n.x) && Number.isFinite(n.y) && Math.max(Math.abs(n.x),Math.abs(n.y))<100000) {
       out.x=n.x; out.y=n.y
     }
-    if(Array.isArray(n.notes)) out.notes=n.notes.slice(-100).map(note=>({q:cleanText(note.q),a:cleanText(note.a)}))
+    if(Array.isArray(n.notes)) out.notes=n.notes.slice(-100).map(note=>({
+      q:cleanText(note.q),a:cleanText(note.a),...(note.kind==='review'?{kind:'review'}:{})
+    }))
     if(Number.isInteger(n.hint) && n.hint>0 && n.hint<=5) out.hint=n.hint
+    if(out.hint && Array.isArray(n.hintHistory)) {
+      out.hintHistory=n.hintHistory.slice(0,out.hint).map(s=>typeof s==='string'?cleanText(s):'')
+    }
     return out
   }
   function parseJSON(raw) {
@@ -142,30 +153,77 @@
       if(details && n.detail) out.push(mixed(n.detail))
       if(issues.get(n.id)) out.push('\\textbf{['+names[3]+']}')
     }
-    if(issues.get('')) out.push('\\textbf{['+names[3]+']}')
+    if(issues.get('')==='noGoal') out.push('\\textbf{['+names[3]+']}')
     out.push('\\end{proof}')
     if(full) out.push('\\end{document}')
     return out.join('\n')+'\n'
   }
 
   function storage() {
-    let db
-    const ready = new Promise(resolve=>{
-      try {
+    let connection
+    function open() {
+      // Open lazily. A failed open or a closed connection can be retried.
+      if(connection) return connection
+      connection=new Promise((resolve,reject)=>{
         const req=indexedDB.open('nicholas.prooflab',1)
         req.onupgradeneeded=()=>req.result.createObjectStore('projects',{keyPath:'id'})
-        req.onsuccess=()=>{db=req.result; resolve()}
-        req.onerror=req.onblocked=()=>resolve()
-      } catch {resolve()}
-    })
+        let failed=false
+        req.onerror=req.onblocked=()=>{failed=true;reject(Error('storage'))}
+        req.onsuccess=()=>{
+          const db=req.result
+          if(failed) return db.close()
+          db.onversionchange=db.onclose=()=>{connection=null;db.close()}
+          resolve(db)
+        }
+      }).catch(err=>{connection=null;throw err})
+      return connection
+    }
     return async (op,arg)=>{
-      await ready
-      if(!db) throw Error('storage')
+      const db=await open()
       return new Promise((resolve,reject)=>{
         const tx=db.transaction('projects',op==='getAll'?'readonly':'readwrite')
-        const req=tx.objectStore('projects')[op](arg)
-        tx.oncomplete=()=>resolve(req.result)
-        tx.onabort=tx.onerror=()=>reject(Error('storage'))
+        const records=tx.objectStore('projects')
+        let result
+        tx.oncomplete=()=>resolve(result)
+        tx.onabort=()=>reject(Error('storage'))
+        if(op!=='save'&&op!=='remove'){
+          const req=records[op](arg)
+          req.onsuccess=()=>{result=req.result}
+          return
+        }
+        // Compare and write in one transaction so other tabs cannot interleave.
+        // Old records have only 'updated'. New revisions also distinguish edits
+        // committed within the same millisecond.
+        const {project,base,viewOnly,copyTitle}=arg
+        const read=records.get(project.id)
+        read.onsuccess=()=>{
+          try {
+            const latest=read.result
+            const same=base?latest&&base.revision===latest.localRevision&&base.updated===latest.updated:!latest
+            if(op==='remove'){
+              if(latest&&!same) result={stale:true}
+              else records.delete(project.id)
+              return
+            }
+            if(viewOnly){
+              const mode=project.mode
+              if(!same||!latest?.[mode]){result={stale:true};return}
+              latest.mode=mode
+              latest[mode].selected=project[mode].selected
+              latest[mode].view=project[mode].view
+              records.put(latest)
+              return
+            }
+            const saved={...project,localRevision:id()}
+            if(!same){
+              saved.id=id()
+              saved.created=Date.now()
+              saved.title=copyTitle
+              records.add(saved)
+            } else records.put(saved)
+            result={saved,conflict:!same,latest:!same?latest:null}
+          } catch {tx.abort()}
+        }
       })
     }
   }

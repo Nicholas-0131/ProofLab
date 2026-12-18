@@ -55,7 +55,11 @@ function readChallenge(){
   if(existsSync(__dirname+'/acme.json'))return require('./acme.json')
 }
 
-function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChallenge}={}){
+function privateConfig(){
+  // Only present in a private FC release. Never serve this from a static site.
+  if(existsSync(__dirname+'/private.json'))return require('./private.json')
+}
+function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChallenge,config=privateConfig(),accountOptions={}}={}){
   return async function handler(rawEvent,context){
     const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
       'X-Content-Type-Options':'nosniff','Vary':'Origin',
@@ -83,7 +87,10 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
     if(allowed)headers['Access-Control-Allow-Origin']=origin
     const status=path===prefix+'status'
     const assist=path===prefix+'assist'
-    if(!status&&!assist&&path!==prefix+'prove')return fail(404,'aiDenied')
+    const account=path.startsWith(prefix+'account/')
+    if(account&&origin!==frontend)return fail(403,'denied')
+    if(origin===frontend)headers['Access-Control-Allow-Credentials']='true'
+    if(!account&&!status&&!assist&&path!==prefix+'prove')return fail(404,'aiDenied')
     if(!status&&!allowed)return fail(403,'aiDenied')
     if(method==='OPTIONS'){
       if(!allowed)return fail(403,'aiDenied')
@@ -96,14 +103,35 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
     try{
       const key=env.DEEPSEEK_API_KEY?.trim()
       const db=quotaDB(env.PROOFLAB_QUOTA_BUCKET,context?.credentials)
-      const enabled=Boolean(key&&db)
+      const cookies=request.get('cookie')||(Array.isArray(event.cookies)?event.cookies.join('; '):'')
+      const accounts=config&&db?(await import('./accounts.mjs')).createAccounts({db,config,...accountOptions}):null
+      if(account){
+        if(request.get('x-prooflab-client')!=='1'||!/^application\/json(?:\s*;|$)/i.test(request.get('content-type')||'')||
+           !ip||!isIP(ip))return fail(403,'denied')
+        const action=path.slice((prefix+'account/').length)
+        if(!accounts)return action==='me'?reply(200,{enabled:false,user:null}):fail(503,'unavailable')
+        let body
+        try{body=JSON.parse(readBody(event,action==='put'?550*1024:4096))}
+        catch(err){return fail(400,err.message==='size'?'tooLarge':'invalid')}
+        try{
+          const data=await accounts.route(action,body,cookies,ip,value=>{headers['Set-Cookie']=value})
+          return reply(200,data)
+        }catch(e){
+          const errors={login:401,denied:403,mail:503,unavailable:503,invalid:400,conflict:409,expired:400,
+            quota:429,limited:429,tooLarge:413}
+          return Object.hasOwn(errors,e.message)?fail(errors[e.message],e.message):fail(503,'unavailable')
+        }
+      }
+      const access=accounts?await accounts.access(origin===frontend?cookies:''):{}
+      const enabled=Boolean(key&&db&&!access.paused)
       const {model,bodyLimit,decodePayload,requestProof}=await import('../provider.mjs')
       const reserveSlot=reserve||(await import('./oss-quota.mjs')).reserve
       if(typeof reserveSlot!=='function')return fail(503,'aiUpstream')
       if(status){
         // Offline copies may check public availability but cannot submit.
         headers['Access-Control-Allow-Origin']='*'
-        return reply(200,{enabled,model,vision:enabled})
+        delete headers['Access-Control-Allow-Credentials']
+        return reply(200,{enabled,model,vision:enabled,...(accounts?{accounts:true}:{})})
       }
       if(request.get('x-prooflab-client')!=='1')return fail(403,'aiDenied')
       if(!/^application\/json(?:\s*;|$)/i.test(request.get('content-type')||''))return fail(415,'aiInput')
@@ -118,7 +146,7 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
       }
       catch(err){return fail(err.message==='size'?413:400,'aiInput')}
       // Any ambiguous reservation result must fail closed before a paid call.
-      const denied=await reserveSlot(db,ip)
+      const denied=await reserveSlot(db,access.identity?'member-'+access.identity:ip)
       if(denied==='aiQuota'||denied==='aiBusy')return fail(429,denied)
       if(denied!==null)return fail(503,'aiUpstream')
       const result=await requestProof(options,assist,key,AbortSignal.timeout(120000),fetchImpl)
@@ -137,6 +165,7 @@ exports.createHandler=createHandler
 const handle=createHandler()
 exports.handler=async function handler(event,context){
   const response=await handle(event,context)
+  if(process.env.PROOFLAB_FUNCTION_CORS==='1')return response
   for(const name of Object.keys(response.headers)){
     if(/^access-control-/i.test(name))delete response.headers[name]
   }

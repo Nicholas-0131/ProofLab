@@ -13,7 +13,8 @@
   const api=(local||location.origin===service?'':service)+'/api/prooflab/'
   const statusTimeout=local||bundled?5000:12000
   const trusted=local||homepage||location.origin===hosted
-  let vision=false
+  let vision=false,accounts=false
+  const accountApi=local||location.origin===hosted?api:''
   async function status(){
     vision=false
     if(!trusted&&!file)return 'static'
@@ -25,12 +26,13 @@
         // Never send the opaque file origin or a typed claim to the paid API.
         // With a network connection open the published page in this same tab.
         if(data.enabled===true&&data.model==='deepseek-flash'&&
-            document.getElementById('pl-input')?.value===''&&!document.getElementById('pl-given')?.value&&
+            document.getElementById('pl-input')?.value===''&&!document.getElementById('pl-given')?.value&&!document.getElementById('pl-attempt')?.value&&
             !document.querySelector('dialog[open], .pl-given[open]')){
           location.replace(hosted+'/?lang='+document.documentElement.lang)
         }
         return 'static'
       }
+      accounts=data.accounts===true
       vision=data.enabled===true&&data.vision===true
       return data.enabled===true?'online':'missing'
     }catch{return 'static'}
@@ -40,12 +42,17 @@
     if(data.image&&(!vision||action!=='prove'||data.section))throw Error('aiInput')
     let response,body
     try {
-      response=await fetch(api+action,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+      response=await fetch(api+action,{method:'POST',credentials:accounts&&accountApi?'include':'omit',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-ProofLab-Client':'1'},body:JSON.stringify(data),signal})
       body=await response.json()
     }catch(err){throw Error(signal.aborted?'cancel':'aiNetwork')}
     if(!response.ok)throw Error(/^ai[A-Z]\w+$/.test(body?.error)?body.error:'aiUpstream')
     try {
+      if(data.image&&data.readOnly===true){
+        const text=body.transcription?.trim()
+        if(!text||text.length>16000||/data:\s*image/i.test(text))throw Error('invalid')
+        return {transcription:text}
+      }
       if(action==='assist'){
         if(!body.message?.trim()||body.message.length>16000)throw Error('invalid')
         return {message:body.message}
@@ -102,5 +109,5 @@
       throw err
     }
   }
-  window.ProofAI={status,submit,prove,get vision(){return vision}}
+  window.ProofAI={accountApi,status,submit,prove,get vision(){return vision}}
 })()

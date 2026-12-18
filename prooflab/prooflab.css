@@ -351,3 +351,5 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
   #pl-try {gap:0 10px;font-size:12px}
   #pl-try>span,#pl-try svg {display:none}
 }
+
+.pl-entry,.pl button.pl-example,dialog.pl,.pl-project {border-radius:4px}

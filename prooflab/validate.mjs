@@ -42,7 +42,22 @@ assert(![...core.audit(nodes).values()].some(Boolean))
 assert.deepEqual([...core.audit(nodes, 'right').keys()].sort(), ['given', 'right', 'shared'])
 assert.equal(core.audit([step('x', 'lemma')]).get('x'), 'missing')
 assert.equal(core.audit([step('x', 'definition')]).get(''), 'noGoal')
+assert.equal(core.audit([step('x', 'hypothesis')]).get(''), 'noGoal')
+assert.equal(core.audit([step('x', 'hypothesis')],'x').get(''), 'noGoal')
+assert.equal(core.audit(nodes,'unknown').get(''), 'noGoal')
 assert.equal(core.audit([step('a', 'hypothesis'), step('b', 'theorem'), step('c', 'goal', 'b')]).get(''), 'noPath')
+const separateGoals=[
+  step('ok','conclusion','given'),step('other','goal','independent'),step('later','conclusion','other'),
+  step('independent','theorem'),step('given','hypothesis')
+]
+const mixed=core.audit(separateGoals)
+assert.equal(mixed.get('ok'),'')
+assert.equal(mixed.get('other'),'noPath')
+assert.equal(mixed.get('later'),'gap')
+for(const n of separateGoals) assert.equal(core.audit(separateGoals,n.id).get(n.id),mixed.get(n.id))
+assert.deepEqual([...core.audit(separateGoals,'ok').keys()],['given','ok'])
+assert.equal(core.audit([step('only','goal','fact'),step('fact','theorem')]).get('only'),'')
+assert.equal(core.tex({problem:'Check both goals',nodes:separateGoals},'en').split('Proof gap').length-1,2)
 assert.equal(core.audit([step('a', 'theorem'), step('b', 'hypothesis', 'a')]).get('b'), 'derived')
 for (const flag of [{ pending: true }, { branch: 'flaw' }]) {
   const issues = core.audit(nodes.map(n => n.id === 'shared' ? { ...n, ...flag } : n))
@@ -65,6 +80,12 @@ const project = { problem: 'For $x>0$, prove $x^2>0$.', nodes }
 const json = value => JSON.stringify({ ...project, ...value })
 const fence = String.fromCharCode(96).repeat(3)
 const imported = core.read(fence + 'json\n' + json({ mode: 'guide' }) + '\n' + fence)
+const hinted=core.read(json({nodes:[{...step('h','goal'),hint:2,hintHistory:['one','two','unopened'],
+  notes:[{q:'Check this',a:'Example',kind:'review'}]}]})).nodes[0]
+assert.deepEqual(hinted.hintHistory,['one','two'])
+assert.equal(hinted.notes[0].kind,'review')
+assert.equal(core.cleanNode({...hinted,hint:0}).hintHistory,undefined)
+assert.throws(()=>core.cleanNode({...hinted,hintHistory:['x'.repeat(16001)]}),/invalid/)
 assert.equal(imported.mode, 'guide')
 checkOrder(imported.nodes)
 assert.throws(() => core.read('{'), /invalid/)

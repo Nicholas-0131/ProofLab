@@ -4,6 +4,10 @@
 
 ProofLab 是一个独立的数学证明工作台。输入命题，阅读推理图，选择某一步查看理由或追问，也可以进入练习模式自己构造证明。遇到错误命题时，工作台会尽量给出反例、修正条件和证明。多问题可在完整解答与各小问之间切换。
 
+## 邀请试用版
+
+[账户与邀请指南](INVITATIONS.md) · 游客继续免登录。账号启用后可验证邮箱、按需复制当前证明到私有云库。在公用电脑上请先开启公用设备模式。
+
 ## 第一次使用
 
 - 在「证明图」模式，手机可点「从相册选择」或「拍照」，电脑可点「上传图片」、拖入图片或粘贴截图。每次选择一张图片，可选填「只解第 2 问」等要求。预览确认后点「识别并解答」。识别有误时，点「修改识别的题目」校正文字后再次解答。浏览器不支持的照片格式可先截屏。
@@ -27,7 +31,7 @@ ProofLab 是一个独立的数学证明工作台。输入命题，阅读推理�
 入口是 [index.html](index.html)。资源使用相对路径，可在域名根目录和项目子目录运行。旧入口 [prooflab.html](prooflab.html) 保留语言参数和项目地址。点击左上角姓名返回个人主页，数学宇宙、研究子菜单、笔记等导航均指向 nicholasshu.com 并传递当前语言。证明工坊入口保留在本项目。
 
 - [前端](prooflab/) 包含解题、三语文案、证明图、练习和浏览器测试。[数学排版资源](universe/vendor/) 随仓库提供，保留 [KaTeX 许可证](universe/vendor/katex-LICENSE.txt)。
-- GitHub Pages 上的 ProofLab 使用[阿里云香港函数计算](prooflab/server/aliyun/README.md)，接口地址为 `https://api.prooflab.nicholasshu.com/api/prooflab/`。在线服务在调用模型前预留配额，全站每天最多 100 次请求，北京时间零点重置。每个地址每分钟最多 6 次。每小问、追问和重试分别计数。
+- GitHub Pages 上的 ProofLab 使用[阿里云香港函数计算](prooflab/server/aliyun/README.md)，接口地址为 `https://api.prooflab.nicholasshu.com/api/prooflab/`。在线服务在调用模型前预留配额，全站每天最多 100 次请求，北京时间零点重置。游客按 IP、已登录用户按账号每分钟最多 6 次。每小问、追问和重试分别计数。
 - 本机开发服务、[打包后的 Worker](prooflab/server/hosted/README.md) 和[独立服务器](prooflab/server/standalone/README.md) 仍使用各自的同源接口。迁移时请核对[客户端](prooflab/ai-client.js)和后端允许的网站来源，停用旧服务的模型调用，避免多套计数并行。不要把密钥放进网页、提交记录或构建产物。
 - 部署网页时只提供浏览器资源。使用 `npm run build` 构建包含静态资源的 Worker。发布到 GitHub Pages 时请仅发布网页资源，并保留目录结构。项目不包含主站的域名绑定文件。
 
