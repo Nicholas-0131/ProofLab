@@ -294,10 +294,10 @@ test('production quota and provider modules cooperate across instances with mock
   for(let i=0;i<7;i++){
     const run=createHandler({env:config})
     const r=await run(Buffer.from(JSON.stringify(event())),context)
-    if(i<6)expect(r,200,answer)
-    else expect(r,429,{error:'aiBusy'})
+    if(i<5)expect(r,200,answer)
+    else expect(r,429,{error:'aiDaily'})
   }
-  assert.equal(modelCalls,6)
+  assert.equal(modelCalls,5)
   assert.equal(log.includes(question.problem),false)
   assert.equal(log.includes('192.0.2.51'),false)
 })

@@ -60,8 +60,8 @@ export async function ossRequest(db,path,method,query,body,signal) {
   })
 }
 
-// Each accepted request appends one line. A sealed log ends with its own
-// "!" line. Reject malformed/oversized objects instead of resetting a quota.
+// The original two-column rows count towards the daily total. Only new
+// photo requests have a third column. A sealed log ends with its own "!".
 async function readLog(db, n, signal) {
   const response = await request(db, n, signal)
   const length = response.headers.get('content-length')
@@ -80,10 +80,10 @@ async function readLog(db, n, signal) {
   if (sealed) lines.pop()
   if (lines.length > limit) fail()
   const rows = lines.map(line => {
-    if (!/^\d{1,15},[0-9a-f]{32}$/.test(line)) fail()
-    const [ms, visitor] = line.split(',')
+    if (!/^\d{1,15},[0-9a-f]{32}(?:,p)?$/.test(line)) fail()
+    const [ms, visitor, kind] = line.split(',')
     if (dayOf(Number(ms)) !== n) fail()
-    return {ms: Number(ms), visitor}
+    return {ms: Number(ms), visitor, photo: kind === 'p'}
   })
   return {position: bytes.length, sealed, rows}
 }
@@ -101,16 +101,38 @@ async function append(db, n, signal, position, line) {
   return true
 }
 
-export async function reserve(db, ip, now = Date.now()) {
+function subject(db, identity, now) {
   if (!db || typeof db.bucket !== 'string' || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(db.bucket) ||
       ![db.accessKeyId, db.accessKeySecret, db.securityToken].every(s => typeof s === 'string' && /^\S+$/.test(s)) ||
-      !Number.isSafeInteger(now) || now < 0 || typeof ip !== 'string' || !ip.trim()) fail()
-  const today = dayOf(now)
+      !Number.isSafeInteger(now) || now < 0 || typeof identity !== 'string' || !identity.trim()) fail()
+  // The handler supplies either a verified account tag or the platform IP.
+  const id = identity.trim().toLowerCase()
+  const tag = n => digest(n + '|' + id).slice(0, 32)
+  return {today: dayOf(now), tag, member: id.startsWith('member-')}
+}
+
+function countUsage(log, visitor, member) {
+  const mine = log.rows.filter(row => row.visitor === visitor)
+  return {
+    used: mine.length, limit: member ? 50 : 5,
+    photos: mine.filter(row => row.photo).length, photoLimit: member ? null : 2
+  }
+}
+
+export async function personalUsage(db, identity, now = Date.now()) {
+  const {today, tag, member} = subject(db, identity, now)
+  const log = await readLog(db, today, AbortSignal.timeout(7000))
+  return countUsage(log, tag(today), member)
+}
+
+export async function reserve(db, identity, now = Date.now(), photo = false) {
+  const {today, tag, member} = subject(db, identity, now)
+  if (typeof photo !== 'boolean') fail()
   const remaining = limit - previousUsage(today)
   if (remaining === 0) return 'aiQuota'
   const signal = AbortSignal.timeout(7000)
-  const tag = n => digest(n + '|' + ip.trim().toLowerCase()).slice(0, 32)
   const visitor = tag(today)
+  const line = now + ',' + visitor + (photo ? ',p\n' : '\n')
   const recent = (log, who) => log.rows.filter(r => r.visitor === who && r.ms > now - minute).length
   let carried = 0
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -125,8 +147,11 @@ export async function reserve(db, ip, now = Date.now()) {
     const log = await readLog(db, today, signal)
     if (log.sealed) return 'aiBusy'
     if (log.rows.length >= remaining) return 'aiQuota'
+    const usage = countUsage(log, visitor, member)
+    if (usage.used >= usage.limit) return 'aiDaily'
+    if (photo && usage.photoLimit !== null && usage.photos >= usage.photoLimit) return 'aiPhotoDaily'
     if (carried + recent(log, visitor) >= burst) return 'aiBusy'
-    if (await append(db, today, signal, log.position, now + ',' + visitor + '\n')) return null
+    if (await append(db, today, signal, log.position, line)) return null
   }
   return 'aiBusy'
 }

@@ -195,10 +195,17 @@ html[data-theme=dark] .pt-hypothesis>span,html[data-theme=dark] .pt-card>svg {co
 .pl-library {max-width:940px;padding-block:34px}
 .pl-library .pl-section {margin:40px 0 22px}
 .pl-library h1 {font-size:34px}
-.pl-library select {max-width:34%}
+.pl-library-filters .pl-segment {flex:none;white-space:nowrap}
+.pl-library-filters .pl-segment span {font-variant-numeric:tabular-nums;font-size:12px}
+.pl-library-filters .pl-segment [aria-pressed=true] svg,.pl-favorite[aria-pressed=true] svg {fill:currentColor}
+.pl .pl-btn.pl-favorite[aria-pressed=true] {color:#956005}
+html[data-theme=dark] .pl .pl-btn.pl-favorite[aria-pressed=true] {color:#ffca65}
+.pl-library select {max-width:25%}
 #pl-results {margin:22px 0}
+#pl-results>.pl-muted {padding:32px 15px;text-align:center;font-size:14px;border-block:1px solid var(--line)}
 .pl-project {border-bottom:1px solid var(--line);padding:14px 0;gap:3px}
 .pl button.pl-open {display:flex;align-items:center;gap:16px;flex:1;min-width:0;text-align:left}
+.pl-open>span {min-width:0;overflow-wrap:anywhere;overflow-x:auto}
 .pl-open strong {display:block;font-size:15px;font-weight:500;overflow-wrap:anywhere;margin-bottom:4px}
 .pl-open svg,.pl button.pl-open:hover {color:var(--blue)}
 .pl :is(.pl-project,.pl-example) svg {flex:none}
@@ -295,6 +302,10 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
   .pl-tools button.pl-btn:not(.square) {padding-inline:9px}
 }
 @media(max-width:900px) {
+  .pl-library-filters {flex-wrap:wrap}
+  .pl-library-filters .pl-segment {flex-basis:100%;padding:0 0 4px}
+  .pl-library-filters #pl-find {flex:1}
+  .pl-library select {max-width:38%}
   .pl-tools button:not(.pl-switch):not(.pl-name) span,.pl-tools i,.pl .pl-btn.pl-key,.pl-desk .pl-handle,.pl-desk aside,.pl #pl-canvas .pl-side-tab {display:none}
   .pl-mobile {display:flex;justify-content:space-around;gap:4px;border-top:1px solid var(--line);padding:6px 0 max(6px,env(safe-area-inset-bottom))}
   .pl-mobile button.pl-btn {border:0;font-size:12px;padding:5px 8px}
@@ -336,11 +347,17 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
   .pl-foot .pl-btn.quiet {padding-inline:0}
   .pl-pair {grid-template-columns:1fr}
   .pl-library h1 {font-size:25px}
-  .pl-project {flex-wrap:wrap}
-  .pl-open {min-width:140px!important}
+  .pl .pl-project .pl-btn.square {width:38px;min-height:40px}
+  .pl-library .pl-open>svg {display:none}
+  .pl-library .pl-row {gap:6px}
+  .pl-library-filters .pl-segment button {flex:1;min-height:40px}
   dialog.pl {padding:14px 16px}
 }
 @media(max-width:390px) {
+  .pl-tools {gap:0;padding-inline:3px}
+  .pl-tools button.pl-switch svg {display:none}
+  .pl-tools button.pl-btn:not(.square) {padding-inline:4px}
+  .pl-library-filters .pl-segment button {gap:4px;padding-inline:6px}
   .pl-entry-row .pl-segment button {padding:8px}
   .pl-entry-row .pl-btn.primary {padding:0 8px}
   .pl-top .pl-btn.quiet {font-size:11px;padding:0 5px}

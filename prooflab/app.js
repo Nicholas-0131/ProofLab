@@ -32,6 +32,7 @@
   const shared=()=>temporary
   const store=shared()?null:C.storage(), projects=new Map()
   const versions=new WeakMap(), failedEdits=new Set()
+  let favoritesOnly=false
   const example=id=>id===PracticeTour.example.id?PracticeTour.example:ProofExamples.find(x=>x.id===id)
   const graph=()=>current[current.mode]
   const nodes=()=>graph().nodes
@@ -143,7 +144,8 @@
         if(manual)toast(storageText('stale'))
         return
       }
-      if(!viewOnly){
+      if(viewOnly)syncFavorite(p,result.favorite)
+      else {
         const {saved,conflict,latest}=result
         if(conflict){
           projects.delete(p.id)
@@ -155,6 +157,7 @@
         }
         p.localRevision=saved.localRevision
         rememberVersion(p,saved)
+        syncFavorite(p,saved.favorite===true)
         failedEdits.delete(p)
         if(conflict){
           if(current===p){locationOf('project/'+p.id);tools()}
@@ -165,6 +168,23 @@
       }
       storageStatus()
       if(manual&&p.id===originalId&&current===p)toast('saved')
+    })
+  }
+  function toggleFavorite(p) {
+    if(!p||restarting)return
+    return enqueue(async()=>{
+      if(projects.get(p.id)!==p)return
+      const favorite=!p.favorite
+      if(!shared()){
+        const base=versions.get(p)
+        if(!base)return toast('storage')
+        let result
+        try {result=await store('favorite',{project:{id:p.id,favorite},base})}
+        catch {storageStatus(true);return toast('storage')}
+        if(result?.stale)return toast(storageText('stale'))
+        storageStatus()
+      }
+      syncFavorite(p,favorite)
     })
   }
   function removeProject(p) {
@@ -331,7 +351,7 @@
   }
   function localMiss(reason) {
     if(reason){
-      const detail=['aiQuota','aiBusy','aiInput','aiLength','aiTimeout'].includes(reason)?reason:
+      const detail=['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiBusy','aiInput','aiLength','aiTimeout'].includes(reason)?reason:
         ['aiFormat','aiGraph','aiEmpty'].includes(reason)?'aiIncomplete':'aiUpstream'
       modal(t(reason==='aiInput'?'unresolved':'aiFailed'),
         '<p>'+esc(t(detail))+'</p>'+btn('revise','revise','','primary wide'))
@@ -476,16 +496,16 @@
     } catch(e) {
       if(job.signal.aborted||!dialog.open)return
       if(e.reviewFailed){
-        const reason=['aiQuota','aiBusy','aiTimeout','aiInput','aiLength'].includes(e.message)?e.message:'aiUpstream'
+        const reason=['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiBusy','aiTimeout','aiInput','aiLength'].includes(e.message)?e.message:'aiUpstream'
         const info=e.message==='aiConflict'?t('aiConflict'):t('reviewFailed')+' '+t(reason)
         return modal(t('undecided'),'<p>'+esc(info)+'</p>'+btn('revise','revise','','primary wide'))
       }
       if(data.image){
-        const reason=e.message==='aiInput'?'photoInvalid':['aiQuota','aiBusy','aiTimeout','aiLength'].includes(e.message)?e.message:'photoFailed'
+        const reason=e.message==='aiInput'?'photoInvalid':['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiBusy','aiTimeout','aiLength'].includes(e.message)?e.message:'photoFailed'
         return modal(t('unresolved'),'<p>'+esc(t(reason))+'</p>'+btn('revise','revise','','primary wide'))
       }
       if(action==='prove')return localProof(data.problem,data.given,e.message)
-      const reason=['aiQuota','aiBusy','aiInput'].includes(e.message)?e.message:'aiUpstream'
+      const reason=['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiBusy','aiInput'].includes(e.message)?e.message:'aiUpstream'
       modal(t('aiFailed'),'<p>'+esc(t(reason))+'</p>'+btn('close','close','','wide'))
     } finally {
       clearInterval(timer)
@@ -544,12 +564,12 @@
     try {result=ProofSolver.local(value,assumptions,prefs)} catch {result=null}
     if(!result)return reply?verdict(reply):localMiss(reason)
     if(dialog.open)dialog.close()
-    const quota=reason==='aiQuota'
+    const quota=['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined'].includes(reason)
     if(result.example) {
       const ex=example(result.example)
       const open=async()=>{
         try {await startExample(ex)} catch {localMiss(reason);return false}
-        if(current){current.request=value;save();draft='';given='';if(quota)toast('aiQuota')}
+        if(current){current.request=value;save();draft='';given='';if(quota)toast(reason)}
       }
       if([...ex.problem,...ex.title].includes(value))return open()
       // A shortened request can omit hypotheses. Disclose the exact theorem
@@ -563,12 +583,12 @@
     if(result.counterexample) {
       if(result.correction)return showRepair(result,[assumptions,value].filter(Boolean).join('\n'))
       modal(t('unresolved'),`<p>${t('counter')}</p><div class="pl-equation">${symbol(result.counterexample)}</div>`+
-        (result.explanation?'<p>'+math(result.explanation)+'</p>':'')+(quota?muted(t('aiQuota')):'')+repairLink(result))
+        (result.explanation?'<p>'+math(result.explanation)+'</p>':'')+(quota?muted(t(reason)):'')+repairLink(result))
       bindRepair(result,[assumptions,value].filter(Boolean).join('\n'))
       return
     }
     adopt(result,value,assumptions)
-    if(reason||reply)toast(quota?'aiQuota':'aiFallback')
+    if(reason||reply)toast(quota?reason:'aiFallback')
   }
   // Only the full-claim recognizers may supply a standard interpretation.
   // Keep the user's words for display and for any offline recovery. Send no
@@ -612,7 +632,7 @@
       })
     }catch(e){
       if(job.signal.aborted||!dialog.open)return
-      modal(t('unresolved'),muted(t(['aiQuota','aiBusy','aiLength','aiTimeout'].includes(e.message)?e.message:'photoFailed'))+btn('close','close','','wide'))
+      modal(t('unresolved'),muted(t(['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiBusy','aiLength','aiTimeout'].includes(e.message)?e.message:'photoFailed'))+btn('close','close','','wide'))
     }finally{if(aiJob===job)aiJob=null}
   }
   function start() {
@@ -782,29 +802,71 @@
     if(!v.nodes.some(n=>n.from.length)) return 'untouched'
     return [...C.audit(v.nodes).values()].some(Boolean)?'active':'waiting'
   }
+  const star='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 2.5 3 6.2 6.8 1-4.9 4.8 1.2 6.7-6.1-3.1-6.1 3.1 1.2-6.7-4.9-4.8 6.8-1Z"/></svg>'
+  const favoriteHint=p=>t(p.favorite?'removeFavorite':'addFavorite')
+  function favoriteButton(p) {
+    return `<button type="button" class="pl-btn square quiet pl-favorite" data-act="favorite" data-id="${esc(p.id)}"
+      aria-pressed="${!!p.favorite}" aria-label="${t('favorite')} · ${txt(p.title)}" title="${favoriteHint(p)}">${star}</button>`
+  }
+  function syncFavorite(p,favorite) {
+    if(!!p.favorite===favorite)return
+    if(favorite)p.favorite=true
+    else delete p.favorite
+    // Keep the active editor, home draft, and any photo preview mounted.
+    const button=root.querySelector(`[data-act=favorite][data-id="${CSS.escape(p.id)}"]`)
+    if(button){
+      button.setAttribute('aria-pressed',String(favorite))
+      button.title=favoriteHint(p)
+    }
+    if(pane==='library'){
+      if(favoritesOnly)showLibrary()
+      else $('pl-favorite-count').textContent=[...projects.values()].filter(item=>item.favorite).length
+    }
+  }
   function rows(items,controls=true) {
-    if(!items.length) return muted(!projects.size&&shared()?storageText('temporary'):t(projects.size?'empty':'blank'))
     return items.map(p=>`<div class="pl-project">
       <button class="pl-open" data-act="open" data-id="${p.id}">${icons(p.mode)}<span><strong>${math(p.title)}</strong><small>${txt(p.subject)||t('custom')} · ${t(status(p))} · ${new Date(p.updated).toLocaleDateString(lang)}</small></span></button>
+      ${favoriteButton(p)}
       ${controls?['rename','duplicateProject','removeProject'].map((key,i)=>btn(key,['rename','duplicateProject','remove'][i],['edit','copy','remove'][i],'square quiet',`data-id="${p.id}"`)).join(''):icons('arrow')}
       </div>`).join('')
   }
+  function showLibrary() {
+    const items=byDate(), favorites=items.filter(p=>p.favorite)
+    const q=$('pl-find').value.trim().toLowerCase(), f=$('pl-filter').value
+    const matching=(favoritesOnly?favorites:items).filter(p=>(!f||(tr(p.subject)||t('custom'))===f)&&
+      (tr(p.title)+' '+tr(p.problem)).toLowerCase().includes(q))
+    for(const b of root.querySelectorAll('[data-act=libraryFilter]'))
+      b.setAttribute('aria-pressed',String((b.dataset.id==='favorites')===favoritesOnly))
+    $('pl-favorite-count').textContent=favorites.length
+    const results=$('pl-results')
+    const index=[...results.querySelectorAll('.pl-favorite')].indexOf(document.activeElement)
+    let empty=t('empty')
+    if(!projects.size)empty=shared()?storageText('temporary'):t('blank')
+    if(favoritesOnly&&!favorites.length)empty=t('noFavorites')
+    results.innerHTML=matching.length?rows(matching):`<p class="pl-muted" role="status">${empty}</p>`
+    if(index>=0){
+      const stars=results.querySelectorAll('.pl-favorite')
+      const next=stars[Math.min(index,stars.length-1)]||root.querySelector('[data-act=libraryFilter][aria-pressed=true]')
+      next.focus()
+    }
+  }
   function library() {
+    const query=$('pl-find')?.value||'', subject=$('pl-filter')?.value||''
     reset('library'); locationOf('library')
     const labels=[...new Set(byDate().map(p=>tr(p.subject)||t('custom')))]
     root.innerHTML=`<section class="pl-page pl-library"><div class="pl-bar">${btn('home','home','back','quiet')}${btn('import','import','import','quiet')}</div>
       <div class="pl-section"><h1>${t('library')}</h1>${btn('home','create','add','primary')}</div>
-      <div class="pl-row"><input type="search" id="pl-find" placeholder="${t('search')}" aria-label="${t('search')}">
-      <select id="pl-filter" aria-label="${t('subject')}">${options([['',t('all')],...labels.map(s=>[s,s])],'')}</select></div>
+      <div class="pl-row pl-library-filters">
+      <div class="pl-segment" role="group" aria-label="${t('library')}">
+        <button type="button" data-act="libraryFilter" data-id="all" aria-controls="pl-results">${t('allProofs')} <span>${projects.size}</span></button>
+        <button type="button" data-act="libraryFilter" data-id="favorites" aria-controls="pl-results">${star}${t('favorites')} <span id="pl-favorite-count"></span></button>
+      </div>
+      <input type="search" id="pl-find" value="${esc(query)}" placeholder="${t('search')}" aria-label="${t('search')}">
+      <select id="pl-filter" aria-label="${t('subject')}">${options([['',t('all')],...labels.map(s=>[s,s])],subject)}</select></div>
       <div id="pl-results"></div><p class="pl-muted" data-storage-label>${storageLabel()}</p></section>`
     if(window.ProofAccount)root.querySelector('.pl-library .pl-bar').append(ProofAccount.button())
-    function show() {
-      const q=$('pl-find').value.trim().toLowerCase(), f=$('pl-filter').value
-      $('pl-results').innerHTML=rows(byDate().filter(p=>(!f||(tr(p.subject)||t('custom'))===f)&&
-        (tr(p.title)+' '+tr(p.problem)).toLowerCase().includes(q)))
-    }
-    $('pl-find').oninput=$('pl-filter').onchange=show
-    show()
+    $('pl-find').oninput=$('pl-filter').onchange=showLibrary
+    showLibrary()
   }
   function settings() {
     const values=current?.prefs||prefs
@@ -907,6 +969,7 @@
   function tools() {
     $('pl-tools').innerHTML=`<button data-act="home" class="pl-brand" aria-label="${t('home')}" title="${t('home')}">${A.mark}<span>ProofLab</span></button>
       <button data-act="rename" class="pl-name" title="${t('rename')}">${math(current.title)}</button>
+      ${favoriteButton(current)}
       ${btn('switch',current.mode==='tree'?'MathGuide':'ProofTree',current.mode==='tree'?'guide':'tree','quiet pl-switch')}
       <i></i>${btn('undo','undo','undo','square quiet',historyBack.length?'':'disabled')}${btn('redo','redo','redo','square quiet',historyNext.length?'':'disabled')}
       ${btn('add','add','add','primary')}${btn('check','check','check','pl-check')}${btn('export','export','export','quiet')}
@@ -1155,6 +1218,7 @@
         }
         const fresh={...current,tree:{nodes:result},mode:'tree'}
         if(current.tree) {
+          delete fresh.favorite
           fresh.id=C.id();fresh.created=Date.now()
           fresh.title=tr(current.title)+' · '+t('copySuffix')
         }
@@ -1310,6 +1374,8 @@
     switch(key) {
       case 'home': return home()
       case 'library': return library()
+      case 'libraryFilter':favoritesOnly=id==='favorites';return showLibrary()
+      case 'favorite':return toggleFavorite(p)
       case 'mode': {
         mode=id; const focus=document.activeElement
         for(const b of root.querySelectorAll('[data-act=mode]')) b.setAttribute('aria-pressed',String(b.dataset.id===mode))
@@ -1343,6 +1409,8 @@
       case 'rename': return rename(p)
       case 'duplicateProject': {
         const x=C.clone(p)
+        delete x.favorite
+        favoritesOnly=false
         x.id=C.id(); x.created=Date.now(); x.title=tr(x.title)+' · '+t('copySuffix')
         save(x);library();return
       }
@@ -1432,7 +1500,7 @@
       nodes:p[mode].nodes.map(({notes,hintHistory,...n})=>n)}))
     return {id:p.id,title:tr(p.title).slice(0,240),updated:p.updated,data}
   }
-  window.ProofAccount?.init({lang,api:ProofAI.accountApi,shared,setShared,clearPrivate,
+  window.ProofAccount?.init({lang,math,api:ProofAI.accountApi,shared,setShared,clearPrivate,
     projects:()=>byDate().map(cloudCopy),
     open:data=>newProject(C.read(JSON.stringify(data)))})
   document.addEventListener('prooflab:account',checkService)

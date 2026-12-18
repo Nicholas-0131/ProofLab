@@ -31,7 +31,7 @@ function boot(url,{lang='zh',input='',given='',modal=false,status=()=>Response.j
 }
 test('index refreshes the script, canonical page unchanged',()=>{
   const index=read('index.html')
-  assert.ok(index.includes('src="prooflab/ai-client.js?v=20"'))
+  assert.ok(index.includes('src="prooflab/ai-client.js?v=21"'))
   assert.ok(index.includes('src="prooflab/verdict-check.js?'))
   assert.ok(index.indexOf('prooflab/verdict-check.js')<index.indexOf('prooflab/ai-client.js'))
   assert.ok(index.includes('rel="canonical" href="'+page+'/"'))

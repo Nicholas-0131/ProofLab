@@ -43,7 +43,7 @@ function fixture(t){
       return Response.json({choices:[{message:{content:'{"verdict":"explanation","message":"OK"}'}}]})
     }
     assert.equal(url.origin,'https://fake-bucket.oss-cn-hongkong.aliyuncs.com')
-    assert.match(path,/^\/(prooflab-accounts\/(head|(state|project)-[a-f0-9]{32})|prooflab-quota\/[\d-]+\.log)$/)
+    assert.match(path,/^\/(prooflab-accounts\/(head|(state|project)-[a-f0-9]{32})|prooflab-quota\/[\d-]+\.log|prooflab-quota\/review\/[\d-]+\/(?:index|notes|[a-f0-9]{32}))$/)
     assert.equal(headers['x-oss-security-token'],credentials.securityToken)
     assert.match(headers.authorization,/^OSS4-HMAC-SHA256 Credential=fake-id\/.+Signature=[a-f0-9]{64}$/)
     assert.equal(options.redirect,'error')
@@ -365,7 +365,7 @@ test('the hundredth copy is atomic, duplicate uploads stay idempotent at capacit
 test('pause blocks paid calls and reservations, usage includes carried quota, members keep one limit across IPs',async t=>{
   const f=fixture(t),teacher=await f.login(admin)
   process.env.PROOFLAB_PREVIOUS_USAGE='2026-12-18=93'
-  const question={problem:'Prove 1+1=2.',language:'en'}
+  const question={reviewNotice:'classroom-1',problem:'Prove 1+1=2.',language:'en'}
   denied(await teacher('pause',{paused:'false'}),400,'invalid')
   ok(await teacher('pause',{paused:true}))
   assert.deepEqual(ok(await teacher('admin')),{paused:true,used:93,limit:100,invites:[]})
@@ -467,4 +467,204 @@ test('DirectMail rejects failed or ambiguous delivery without logging the messag
   for(const [status,body] of [[200,{}],[403,{EnvId:'unexpected'}],[200,{Code:'Bad input: '+alice,Message:'123456'}]])
     await assert.rejects(deliver(db,config.sender,alice,'123456','en',async()=>Response.json(body,{status})),/mail/)
   for(const value of [alice,'123456',db.securityToken,db.accessKeySecret])assert.ok(!JSON.stringify(logs).includes(value))
+})
+
+const classroomQuestion={reviewNotice:'classroom-1',language:'zh',problem:'证明平方非负。'}
+const assistQuestion={...classroomQuestion,task:'ask',question:'何时取等？',context:[]}
+const guestLimits={used:0,limit:5,photos:0,photoLimit:2}
+const memberLimits={used:0,limit:50,photos:0,photoLimit:null}
+
+test('classroom disclosure precedes both paid endpoints, guest receipts, quota, and review writes',async t=>{
+  const f=fixture(t)
+  assert.equal(ok(await f.call('status')).classroom,true)
+  assert.deepEqual(ok(await f.call('me',{details:true})),{
+    enabled:true,user:null,limits:guestLimits,subject:null,classroom:true})
+  for(const [action,data] of [['prove',classroomQuestion],['assist',assistQuestion]]){
+    for(const reviewNotice of [undefined,false,true,'old']){
+      denied(await f.call(action,{...data,reviewNotice}),400,'aiNotice')
+    }
+    denied(await f.call(action,{...data,temporary:'forged'}),400,'aiInput')
+  }
+  assert.equal(f.models,0)
+  assert.equal(f.objects.size,0)
+})
+
+test('reviews are admin-only and students see only their published correction, regardless of submitted identity',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const student=await f.login(alice,ok(await teacher('create')).invite)
+  const other=await f.login(bob,ok(await teacher('create')).invite)
+  const me=ok(await student('me',{details:true})),outsider=ok(await other('me',{details:true}))
+  assert.match(me.subject,/^member-[a-f0-9]{16}$/)
+  assert.notEqual(me.subject,outsider.subject)
+  assert.deepEqual(me.limits,memberLimits)
+  const forged={actor:admin,owner:bob,member:outsider.subject,identity:outsider.subject,temporary:'a'.repeat(64),
+    admin:true,note:'forged note',corrected:true}
+  const response=await student('prove',{...classroomQuestion,...forged})
+  assert.deepEqual(ok(response),{verdict:'explanation',message:'OK'})
+  assert.equal(response.cookie,undefined)
+  const {reviews}=ok(await teacher('reviews'))
+  assert.equal(reviews.length,1)
+  const [{id}]=reviews
+  assert.deepEqual(reviews,[{id,at:start,member:me.subject,problem:classroomQuestion.problem,status:'explanation',corrected:false}])
+  assert.deepEqual(ok(await teacher('review',{id})).review,{...reviews[0],answer:'OK',note:''})
+  for(const action of ['reviews','review','annotate']){
+    const body={id,note:'伪造批注',corrected:true}
+    denied(await f.call(action,{...body,actor:admin}),401,'login')
+    denied(await student(action,body),403,'denied')
+    denied(await other(action,{...body,actor:admin}),401,'login')
+    denied(await teacher(action,{...body,actor:alice}),401,'login')
+    denied(await teacher(action,body,{headers:{origin:'https://nicholasshu.com'}}),403,'denied')
+  }
+  for(const [note,corrected] of [['  ',true],['文'.repeat(2001),true],['意见',1],['__Host-prooflab=x',true]]){
+    denied(await teacher('annotate',{id,note,corrected}),400,'invalid')
+  }
+  ok(await teacher('annotate',{id,note:'仅教师查看',corrected:false}))
+  assert.deepEqual(ok(await student('corrections')),{corrections:[]})
+  assert.deepEqual(ok(await teacher('reviews')),{reviews})
+  const note='当 x = 0 时取等。'
+  const published=ok(await teacher('annotate',{id,note,corrected:true})).review
+  assert.deepEqual(published,{...reviews[0],corrected:true,answer:'OK',note})
+  assert.deepEqual(ok(await student('corrections')),{corrections:[{at:start,problem:classroomQuestion.problem,note}]})
+  assert.deepEqual(ok(await other('corrections',{id,member:me.subject})),{corrections:[]})
+  assert.deepEqual(ok(await f.call('corrections',{actor:null,temporary:forged.temporary})),{corrections:[]})
+  denied(await other('corrections',{actor:alice}),401,'login')
+  denied(await f.call('corrections',{actor:alice}),401,'login')
+  ok(await teacher('annotate',{id,corrected:false,note:'重新核对'}))
+  assert.deepEqual(ok(await student('corrections')),{corrections:[]})
+  assert.deepEqual(ok(await student('list')),{projects:[]})
+  assert.deepEqual((await f.store.read()).files,[])
+  assert.equal(f.models,1)
+})
+
+test('shared-IP guests have independent corrections and keep their receipt across networks',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const first=await f.call('prove',classroomQuestion)
+  ok(first)
+  assert.match(first.headers['Set-Cookie'],/^__Host-plvisitor=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=259200$/)
+  const a=ok(await f.call('me',{details:true},first.cookie))
+  assert.match(a.subject,/^guest-[a-f0-9]{16}$/)
+  assert.deepEqual(a.limits,{...guestLimits,used:1})
+  const second=await f.call('prove',{...classroomQuestion,member:a.subject,problem:'另一台设备的问题。'})
+  ok(second)
+  assert.notEqual(second.cookie,first.cookie)
+  const b=ok(await f.call('me',{details:true},second.cookie))
+  assert.notEqual(a.subject,b.subject)
+  assert.deepEqual(b.limits,{...guestLimits,used:2})
+  const network={ip:'192.0.2.220'}
+  const third=await f.call('assist',assistQuestion,first.cookie,network)
+  assert.deepEqual(ok(third),{message:'OK'})
+  assert.equal(third.cookie,first.cookie)
+  const {reviews}=ok(await teacher('reviews'))
+  assert.equal(reviews.filter(r=>r.member===a.subject).length,2)
+  assert.equal(reviews.filter(r=>r.member===b.subject).length,1)
+  const {id,problem}=reviews.find(r=>r.status==='assist')
+  assert.match(problem,/何时取等/)
+  const note='注意零点。'
+  ok(await teacher('annotate',{id,note,corrected:true}))
+  for(const cookie of ['',second.cookie]){
+    assert.deepEqual(ok(await f.call('corrections',{actor:null,id,member:a.subject},cookie)),{corrections:[]})
+  }
+  assert.deepEqual(ok(await f.call('corrections',{actor:null},first.cookie,network)),{corrections:[{at:start,problem,note}]})
+  denied(await f.call('review',{actor:null,id},first.cookie),401,'login')
+  assert.ok(!JSON.stringify(reviews).includes(ip))
+  f.now+=3*day
+  assert.deepEqual(ok(await f.call('corrections',{actor:null},first.cookie)),{corrections:[]})
+  const next=await f.login(admin)
+  denied(await next('review',{id}),403,'denied')
+})
+
+test('temporary receipt uses its own namespace and is never sent to the model',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const browser=await f.call('prove',classroomQuestion)
+  const temporary=browser.cookie.split('=')[1]
+  const secret=ok(await f.call('me',{details:true,temporary}))
+  assert.notEqual(secret.subject,ok(await f.call('me',{details:true},browser.cookie)).subject)
+  const requests=[]
+  const fetchImpl=async(url,options)=>{
+    requests.push(options.body)
+    return Response.json({choices:[{message:{content:'{"verdict":"explanation","message":"临时解答"}'}}]})
+  }
+  const response=await f.call('prove',{...classroomQuestion,temporary},browser.cookie,{handler:{fetchImpl}})
+  assert.equal(ok(response).message,'临时解答')
+  assert.equal(response.cookie,undefined)
+  assert.equal(requests.length,1)
+  for(const value of [temporary,'temporary','reviewNotice',secret.subject])assert.ok(!requests[0].includes(value))
+  const {id}=ok(await teacher('reviews')).reviews.find(r=>r.member===secret.subject)
+  ok(await teacher('annotate',{id,note:'临时反馈',corrected:true}))
+  assert.deepEqual(ok(await f.call('corrections',{actor:null},browser.cookie)),{corrections:[]})
+  assert.deepEqual(ok(await f.call('corrections',{actor:null,temporary:'b'.repeat(64)})),{corrections:[]})
+  assert.deepEqual(ok(await f.call('corrections',{actor:null,temporary})),{
+    corrections:[{at:start,problem:classroomQuestion.problem,note:'临时反馈'}]})
+})
+
+test('cloud favorites belong to the project owner and remain separate from classroom reviews',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const student=await f.login(alice,ok(await teacher('create')).invite)
+  const other=await f.login(bob,ok(await teacher('create')).invite)
+  const {id}=ok(await student('put',proof))
+  const project=root+'project-'+id,bytes=f.objects.get(project)
+  denied(await f.call('favorite',{actor:alice,id,favorite:true}),401,'login')
+  denied(await student('favorite',{id,favorite:1}),400,'invalid')
+  denied(await other('favorite',{id,favorite:true}),403,'denied')
+  denied(await teacher('favorite',{id,favorite:true}),403,'denied')
+  denied(await student('favorite',{id,favorite:true,actor:bob}),401,'login')
+  ok(await student('favorite',{id,favorite:true}))
+  assert.deepEqual(ok(await student('list')),{projects:[{id,title:proof.title,updated:start,favorite:true}]})
+  assert.deepEqual(ok(await other('list')),{projects:[]})
+  assert.deepEqual(ok(await teacher('reviews')),{reviews:[]})
+  assert.deepEqual(ok(await student('get',{id})),proof)
+  assert.deepEqual(ok(await student('put',proof)),{id})
+  assert.equal(ok(await student('list')).projects[0].favorite,true)
+  ok(await student('favorite',{id,favorite:false}))
+  assert.deepEqual(ok(await student('list')),{projects:[{id,title:proof.title,updated:start}]})
+  assert.equal(f.objects.get(project),bytes)
+  ok(await student('remove',{id}))
+  denied(await student('favorite',{id,favorite:true}),403,'denied')
+})
+
+test('personal totals and photo limits use the platform IP for guests and account for members',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const student=await f.login(alice,ok(await teacher('create')).invite)
+  // Minimal JPEG fixture accepted by provider.mjs. No external image or network.
+  const image='data:image/jpeg;base64,/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k='
+  const photo={...classroomQuestion,image}
+  let photos=0
+  const handler={fetchImpl:async()=>{
+    photos++
+    return Response.json({choices:[{message:{content:'{"verdict":"explanation","message":"解答","transcription":"题面"}'}}]})
+  }}
+  for(let i=0;i<2;i++)ok(await f.call('prove',photo,'',{handler}))
+  denied(await f.call('prove',{...photo,temporary:'d'.repeat(64)},'',{handler}),429,'aiPhotoDaily')
+  for(let i=0;i<3;i++)ok(await f.call('prove',classroomQuestion))
+  denied(await f.call('prove',classroomQuestion,'',{headers:{'X-Forwarded-For':'192.0.2.200'}}),429,'aiDaily')
+  assert.deepEqual(ok(await f.call('me',{details:true})).limits,{...guestLimits,used:5,photos:2})
+  assert.deepEqual(ok(await student('me',{details:true})).limits,memberLimits)
+  for(let i=0;i<50;i++){
+    if(i&&i%6===0)f.now+=minute
+    ok(await student('prove',i<3?photo:classroomQuestion,{handler:i<3?handler:{},ip:'192.0.2.'+(i+1)}))
+  }
+  denied(await student('prove',classroomQuestion,{ip:'198.51.100.8'}),429,'aiDaily')
+  assert.deepEqual(ok(await student('me',{details:true})).limits,{...memberLimits,used:50,photos:3})
+  assert.equal(photos,5)
+  assert.equal(f.models,50)
+  assert.equal(ok(await teacher('admin')).used,55)
+  assert.equal(ok(await teacher('reviews')).reviews.length,55)
+  f.now=Date.parse('2026-12-18T16:00:00Z')
+  assert.deepEqual(ok(await f.call('me',{details:true})).limits,guestLimits)
+})
+
+test('review outage never repeats a paid call, and usage failure still permits account access',async t=>{
+  const f=fixture(t),teacher=await f.login(admin),logs=[]
+  t.mock.method(console,'error',(...args)=>logs.push(args))
+  f.objects.set('/prooflab-quota/review/2026-12-18/index',Buffer.from('corrupt index'))
+  assert.deepEqual(ok(await teacher('prove',classroomQuestion)),{verdict:'explanation',message:'OK'})
+  assert.equal(f.models,1)
+  assert.equal(ok(await teacher('admin')).used,1)
+  denied(await teacher('reviews'),503,'unavailable')
+  assert.equal(logs.length,1)
+  for(const secret of [admin,ip,classroomQuestion.problem,config.key,'corrupt index'])assert.ok(!JSON.stringify(logs).includes(secret))
+  f.objects.set(log,Buffer.from('broken quota'))
+  const me=ok(await teacher('me',{details:true}))
+  assert.deepEqual(me.user,{email:admin,admin:true})
+  assert.equal(me.limits,null)
 })

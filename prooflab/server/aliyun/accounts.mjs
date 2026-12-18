@@ -1,6 +1,7 @@
 import {createHash,createHmac,randomBytes,randomInt,timingSafeEqual} from 'node:crypto'
 import {accountStore} from './account-store.mjs'
-import {quotaUsage} from './oss-quota.mjs'
+import {reviewStore,reviewSubject} from './review.mjs'
+import {quotaUsage,personalUsage} from './oss-quota.mjs'
 import {deliver} from './mail.mjs'
 
 const fail=code=>{throw Error(code)}
@@ -38,6 +39,24 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
     !/^[a-z0-9.-]+@mail\.prooflab\.nicholasshu\.com$/.test(config.sender))fail('unavailable')
   store??=accountStore(db,config.key)
   const tag=(...parts)=>createHmac('sha256',Buffer.from(config.key,'hex')).update(JSON.stringify(parts)).digest('hex')
+  const reviews=reviewStore(db,config.key,undefined,clock)
+  const visitorCookie='__Host-plvisitor'
+  // A browser receives a random receipt only after submitting online. Never
+  // derive access to answers from an IP shared by an entire school.
+  function subject(identity,raw,temporary,setCookie){
+    if(identity)return identity
+    if(temporary!==undefined){
+      if(typeof temporary!=='string'||!/^[a-f0-9]{64}$/.test(temporary))fail('invalid')
+      return 'guest-'+tag('temporary',temporary)
+    }
+    let receipt=read(raw,visitorCookie)
+    if(!/^[a-f0-9]{64}$/.test(receipt)){
+      if(!setCookie)return null
+      receipt=token()
+    }
+    if(setCookie)setCookie(cookie(visitorCookie,receipt,3*86400))
+    return 'guest-'+tag('visitor',receipt)
+  }
   const isAdmin=email=>sha(email)===config.admin
   function auth(state,raw,now){
     const id=read(raw,sid)
@@ -55,7 +74,20 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
     if(!body||typeof body!=='object'||Array.isArray(body))fail('invalid')
     const now=clock(),src=tag('ip',currentDay(now),ip)
     const write=fn=>store.write(state=>{tidy(state,now);return fn(state)})
-    if(action==='me')return {enabled:true,user:auth(await store.read(),raw,now)}
+    if(action==='me'||action==='corrections'){
+      const user=auth(await store.read(),raw,now)
+      const info={enabled:true,user}
+      if(action==='me'&&!body.details)return info
+      const member=user&&tag('member',user.email)
+      const who=subject(member,raw,body.temporary)
+      if(action==='corrections'){
+        if((user?.email||null)!==body.actor)fail('login')
+        return who?reviews.corrections(who):{corrections:[]}
+      }
+      // A usage outage should not lock the owner out of administration.
+      const limits=await personalUsage(db,member?'member-'+member:ip,now).catch(()=>null)
+      return {...info,limits,subject:who&&reviewSubject(who),classroom:true}
+    }
     if(action==='logout'){
       const handle=tag('session',read(raw,sid))
       if(read(raw,sid))await write(state=>{
@@ -137,6 +169,14 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
       if(auth(s,raw,clock())?.email!==user.email)fail('login')
       return fn(s)
     })
+    if(['reviews','review','annotate'].includes(action)){
+      if(!user.admin)fail('denied')
+      if(action==='reviews')return reviews.list()
+      if(action==='review')return reviews.get(body.id)
+      if(typeof body.note!=='string'||body.note.length>2000||typeof body.corrected!=='boolean'||
+         (body.corrected&&!body.note.trim()))fail('invalid')
+      return reviews.annotate(body.id,body.note.trim(),body.corrected)
+    }
     if(['admin','pause','create','revoke'].includes(action)){
       if(!user.admin)fail('denied')
       if(action==='admin')return {...await usage(db,now),paused:!!state.paused,invites:(state.invites||[]).slice().reverse()}
@@ -161,7 +201,7 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
       })
     }
     const files=(state.files||[]).filter(v=>v.owner===owner)
-    if(action==='list')return {projects:files.map(({id,title,updated})=>({id,title,updated})).reverse()}
+    if(action==='list')return {projects:files.map(({id,title,updated,favorite})=>({id,title,updated,...(favorite?{favorite:true}:{})})).reverse()}
     if(action==='put'){
       const {title,data}=body
       if(typeof title!=='string'||!title.trim()||title.length>240||!validProof(data))fail('invalid')
@@ -185,6 +225,15 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
     }
     const record=files.find(f=>f.id===body.id)
     if(!record)fail('denied')
+    if(action==='favorite'){
+      if(typeof body.favorite!=='boolean')fail('invalid')
+      return update(s=>{
+        const item=s.files.find(f=>f.id===record.id&&f.owner===owner&&!f.deleting)
+        if(!item)fail('conflict')
+        item.favorite=body.favorite
+        return ok
+      })
+    }
     if(action==='get'){
       if(record.deleting)fail('conflict')
       const obj=await store.get(record.id)
@@ -205,5 +254,5 @@ export function createAccounts({db,config,store,mail=deliver,clock=Date.now,usag
     }
     fail('invalid')
   }
-  return {route,access}
+  return {route,access,subject,reviews}
 }

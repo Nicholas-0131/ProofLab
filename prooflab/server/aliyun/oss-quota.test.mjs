@@ -1,11 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {reserve} from './oss-quota.mjs'
+import {personalUsage, quotaUsage, reserve} from './oss-quota.mjs'
 
 const db = {bucket: 'fake-quota', accessKeyId: 'fake-id', accessKeySecret: 'fake-secret', securityToken: 'fake-sts'}
 const now = Date.parse('2026-12-17T07:45:20Z')
 const midnight = Date.parse('2026-12-17T16:00:00Z')
 const ip = '192.0.2.19'
+const member = 'member-alice'
 const key = '/prooflab-quota/2026-12-17.log'
 const errorResponse = (status, code) => new Response('<Error><Code>' + code + '</Code></Error>', {status})
 
@@ -75,6 +76,66 @@ test('independent concurrent workers cannot share the last daily slot', async t 
   assert.equal(fake.objects.size, 2)
 })
 
+test('guest photos consume one total slot each, with both limits atomic across workers', async t => {
+  const fake = fakeOSS(t)
+  const before = midnight - 10
+  const empty = {used: 0, limit: 5, photos: 0, photoLimit: 2}
+  async function raceLastSlot(photo, denied) {
+    const results = await Promise.all(Array.from({length: 12}, () => reserve({...db}, ip, before, photo)))
+    assert.equal(results.filter(x => x === null).length, 1)
+    assert.equal(results.filter(x => x === denied).length, 11)
+  }
+  assert.deepEqual(await personalUsage(db, ip, before), empty)
+  assert.equal(fake.objects.size, 0)
+  assert.equal(await reserve(db, ip, before, true), null)
+  await raceLastSlot(true, 'aiPhotoDaily')
+  assert.deepEqual(await personalUsage(db, ip, before), {...empty, used: 2, photos: 2})
+  assert.equal(await reserve(db, ip, before), null)
+  assert.equal(await reserve(db, ip, before), null)
+  await raceLastSlot(false, 'aiDaily')
+  assert.deepEqual(await personalUsage(db, ip, before), {...empty, used: 5, photos: 2})
+  assert.deepEqual(await quotaUsage(db, before), {used: 5, limit: 100})
+  assert.equal(await reserve(db, ip, midnight - 1), 'aiDaily')
+  assert.equal(await reserve(db, ip, midnight - 1, true), 'aiDaily')
+  assert.deepEqual(await personalUsage(db, '192.0.2.20', before), empty)
+  assert.deepEqual(await personalUsage(db, ip, midnight), empty)
+  assert.equal(await reserve(db, ip, midnight, true), null)
+  assert.equal(await reserve(db, ip, midnight + 59_989, true), 'aiBusy')
+  assert.deepEqual(await personalUsage(db, ip, midnight), {...empty, used: 1, photos: 1})
+  assert.equal(await reserve(db, ip, midnight + 59_990, true), null)
+})
+
+test('member accounts including admins get 50 total requests with no separate photo cap', async t => {
+  const fake = fakeOSS(t)
+  const admin = 'member-admin'
+  const empty = {used: 0, limit: 50, photos: 0, photoLimit: null}
+  assert.deepEqual(await personalUsage(db, admin, now), empty)
+  for (let n = 0; n < 49; n++) assert.equal(await reserve(db, admin, now + n * 60_000, true), null)
+  const last = now + 49 * 60_000
+  const results = await Promise.all(Array.from({length: 12}, () => reserve({...db}, admin, last)))
+  assert.equal(results.filter(x => x === null).length, 1)
+  assert.equal(results.filter(x => x === 'aiDaily').length, 11)
+  assert.equal(await reserve(db, admin, midnight - 1, true), 'aiDaily')
+  assert.deepEqual(await personalUsage(db, admin, last), {...empty, used: 50, photos: 49})
+  assert.deepEqual(await personalUsage(db, member, last), empty)
+  assert.equal(await reserve(db, member, last), null)
+  assert.deepEqual(await quotaUsage(db, last), {used: 51, limit: 100})
+  assert.ok(!fake.objects.get(key).includes(admin))
+  assert.deepEqual(await personalUsage(db, admin, midnight), empty)
+})
+
+test('legacy rows count for the same identity and combine with new photo rows', async t => {
+  const fake = fakeOSS(t)
+  fake.objects.set(key, '1797493520000,4542998572295d6d8ce87bb740451f11\n'.repeat(4))
+  process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=3'
+  const usage = {used: 4, limit: 5, photos: 0, photoLimit: 2}
+  assert.deepEqual(await personalUsage(db, ip, now), usage)
+  assert.equal(await reserve(db, ip, now, true), null)
+  assert.deepEqual(await personalUsage(db, ip, now), {...usage, used: 5, photos: 1})
+  assert.deepEqual(await quotaUsage(db, now), {used: 8, limit: 100})
+  assert.equal(await reserve(db, ip, now + 60_000), 'aiDaily')
+})
+
 test('usage carried over from the old provider counts once on the specified China date', async t => {
   const fake = fakeOSS(t)
   process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=5'
@@ -95,13 +156,13 @@ test('migration allowance honors zero, exhaustion, prior OSS rows and the per-IP
   assert.equal(fake.calls.length, 0)
   process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=0'
   assert.equal(await reserve(db, ip, now), null)
-  process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=92'
-  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, ip, now), null)
-  assert.equal(await reserve(db, ip, now), 'aiBusy')
+  process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=93'
+  for (let n = 0; n < 4; n++) assert.equal(await reserve(db, ip, now), null)
+  assert.equal(await reserve(db, ip, now), 'aiDaily')
   assert.equal(await reserve(db, '192.0.2.20', now), null)
   process.env.PROOFLAB_PREVIOUS_USAGE = '2026-12-17=95'
   assert.equal(await reserve(db, ip, now), 'aiQuota')
-  assert.equal(fake.objects.get(key).trim().split('\n').length, 7)
+  assert.equal(fake.objects.get(key).trim().split('\n').length, 6)
 })
 
 test('malformed migration values fail closed, including invalid dates outside today', async t => {
@@ -118,18 +179,18 @@ test('malformed migration values fail closed, including invalid dates outside to
 
 test('rolling minute is enforced across concurrent requests and resets at 60s', async t => {
   fakeOSS(t)
-  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, ip, now), null)
-  const results = await Promise.all(Array.from({length: 12}, () => reserve(db, ip, now)))
+  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, member, now, true), null)
+  const results = await Promise.all(Array.from({length: 12}, () => reserve(db, member, now)))
   assert.equal(results.filter(x => x === null).length, 1)
   assert.equal(results.filter(x => x === 'aiBusy').length, 11)
-  assert.equal(await reserve(db, ip, now + 59999), 'aiBusy')
+  assert.equal(await reserve(db, member, now + 59999), 'aiBusy')
   assert.equal(await reserve(db, '192.0.2.20', now + 59999), null)
-  assert.equal(await reserve(db, ip, now + 60000), null)
+  assert.equal(await reserve(db, member, now + 60000), null)
 })
 
 test('a delayed writer racing China midnight cannot bypass the rolling minute', async t => {
   const fake = fakeOSS(t)
-  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, ip, midnight - 10), null)
+  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, member, midnight - 10), null)
   let start, resume
   const blocked = new Promise(done => { start = done })
   const release = new Promise(done => { resume = done })
@@ -139,19 +200,22 @@ test('a delayed writer racing China midnight cannot bypass the rolling minute', 
       await release
     }
   }
-  const pending = reserve(db, ip, midnight - 1)
+  const pending = reserve(db, member, midnight - 1)
   await blocked
-  assert.equal(await reserve(db, ip, midnight), null)
+  assert.equal(await reserve(db, member, midnight), null)
   resume()
   assert.equal(await pending, 'aiBusy')
-  assert.equal(await reserve(db, ip, midnight + 59989), 'aiBusy')
-  assert.equal(await reserve(db, ip, midnight + 59990), null)
+  assert.equal(await reserve(db, member, midnight + 59989), 'aiBusy')
+  assert.equal(await reserve(db, member, midnight + 59990), null)
 })
 
 test('invalid bucket, missing temporary token and invalid IP fail before any I/O', async t => {
   const fake = fakeOSS(t)
-  for (const args of [[{...db, bucket: 'bad.example.com/'}, ip], [{...db, securityToken: ''}, ip], [db, '']])
+  for (const args of [[{...db, bucket: 'bad.example.com/'}, ip], [{...db, securityToken: ''}, ip], [db, '']]) {
     await assert.rejects(reserve(...args, now))
+    await assert.rejects(personalUsage(...args, now))
+  }
+  await assert.rejects(reserve(db, ip, now, 'false'))
   assert.equal(fake.calls.length, 0)
 })
 
@@ -159,6 +223,7 @@ test('unexpected GET or append responses never grant permission or reset a quota
   const fake = fakeOSS(t)
   for (const bad of [errorResponse(404, 'NoSuchBucket'), errorResponse(403, 'AccessDenied'),
     new Response(''), new Response('malformed\n'), new Response('x'.repeat(8200)),
+    new Response(now + ',' + 'a'.repeat(32) + ',unknown\n'),
     new Response('0,' + 'a'.repeat(32) + '\n'), new Response('!\n', {headers: {'content-length': '11'}})]) {
     fake.before = () => bad
     await assert.rejects(reserve(db, ip, now))
@@ -174,9 +239,11 @@ test('unexpected GET or append responses never grant permission or reset a quota
 test('lost acknowledgement consumes a slot without calling through or resubmitting', async t => {
   const fake = fakeOSS(t)
   fake.afterAppend = () => { throw Error('Lost ACK') }
-  await assert.rejects(reserve(db, ip, now))
+  await assert.rejects(reserve(db, ip, now, true))
   assert.equal(fake.calls.length, 2)
   fake.afterAppend = null
-  for (let n = 0; n < 5; n++) assert.equal(await reserve(db, ip, now), null)
-  assert.equal(await reserve(db, ip, now), 'aiBusy')
+  assert.equal(await reserve(db, ip, now, true), null)
+  assert.equal(await reserve(db, ip, now, true), 'aiPhotoDaily')
+  for (let n = 0; n < 3; n++) assert.equal(await reserve(db, ip, now), null)
+  assert.equal(await reserve(db, ip, now), 'aiDaily')
 })

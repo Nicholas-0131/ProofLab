@@ -80,11 +80,11 @@
           }
           box.dataset.complete='yes'
         }else if(p.failure){
-          const code=p.failure==='aiLength'?'partsLength':['aiQuota','aiTimeout','aiBusy','aiInput'].includes(p.failure)?
+          const code=p.failure==='aiLength'?'partsLength':['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiTimeout','aiBusy','aiInput'].includes(p.failure)?
             p.failure:['aiFormat','aiEmpty','aiGraph'].includes(p.failure)?'aiIncomplete':'aiUpstream'
           const message=p.failure==='aiConflict'?t('aiConflict'):(p.reviewFailed?t('reviewFailed')+' ':'')+t(code)
           box.innerHTML=(p.reviewFailed?'<h4>'+t('undecided')+'</h4>':'')+'<p class="pl-part-error">'+message+'</p>'+
-            (['aiInput','aiQuota','aiDenied','aiMissing'].includes(p.failure)?'':
+            (['aiInput','aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiDenied','aiMissing'].includes(p.failure)?'':
               '<button type="button" class="pl-btn" data-retry="'+i+'" '+(working?'disabled':'')+'>'+t('partRetryBtn')+'</button>')
         }else box.innerHTML='<p class="pl-part-state">'+(running?'<progress></progress>':'')+t(label)+'</p>'
       })
@@ -144,7 +144,7 @@
             p.reviewFailed=!!e.reviewFailed
             if(!['aiConflict','aiFormat','aiGraph','aiLength','aiEmpty'].includes(p.failure)){
               paused=true
-              if(['aiQuota','aiDenied','aiMissing','aiInput'].includes(p.failure))
+              if(['aiQuota','aiDaily','aiPhotoDaily','aiNotice','aiDeclined','aiDenied','aiMissing','aiInput'].includes(p.failure))
                 for(const rest of parts.slice(i+1))if(!answered(rest)&&!rest.failure)rest.failure=p.failure
               break
             }

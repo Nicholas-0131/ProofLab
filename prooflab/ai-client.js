@@ -13,7 +13,7 @@
   const api=(local||location.origin===service?'':service)+'/api/prooflab/'
   const statusTimeout=local||bundled?5000:12000
   const trusted=local||homepage||location.origin===hosted
-  let vision=false,accounts=false
+  let vision=false,accounts=false,classroom=false
   const accountApi=local||location.origin===hosted?api:''
   async function status(){
     vision=false
@@ -33,6 +33,7 @@
         return 'static'
       }
       accounts=data.accounts===true
+      classroom=accounts&&data.classroom===true
       vision=data.enabled===true&&data.vision===true
       return data.enabled===true?'online':'missing'
     }catch{return 'static'}
@@ -40,6 +41,12 @@
   async function submit(action,data,signal){
     if(!trusted||!['prove','assist'].includes(action))throw Error('aiDenied')
     if(data.image&&(!vision||action!=='prove'||data.section))throw Error('aiInput')
+    if(classroom){
+      if(!window.ProofAccount?.permission)throw Error('aiNotice')
+      const notice=await window.ProofAccount.permission(signal)
+      if(!notice||signal.aborted)throw Error('aiDeclined')
+      data={...data,...notice}
+    }
     let response,body
     try {
       response=await fetch(api+action,{method:'POST',credentials:accounts&&accountApi?'include':'omit',redirect:'error',cache:'no-store',
@@ -109,5 +116,5 @@
       throw err
     }
   }
-  window.ProofAI={accountApi,status,submit,prove,get vision(){return vision}}
+  window.ProofAI={accountApi,status,submit,prove,get vision(){return vision},get classroom(){return classroom}}
 })()

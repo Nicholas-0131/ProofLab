@@ -97,3 +97,47 @@
   .pl .pl-top:has(.pl-account) [data-act=library] {min-width:34px}
   .pl .pl-top:has(.pl-account) [data-act=library] span {display:none}
 }
+
+/* Personal quotas, cloud favorites and teacher review */
+#pl-consent {max-width:490px}
+#pl-consent h2 {font-size:20px;letter-spacing:-.02em}
+#pl-consent p {font-size:14px;line-height:1.75;margin:12px 0}
+#pl-consent .pa-hint {color:var(--dim);font-size:12px}
+#pl-consent .pa-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:7px}
+#pl-consent .pa-actions button {border-radius:4px}
+#pl-account .pa-personal {margin-bottom:15px;border-bottom:1px solid var(--line);padding-bottom:9px;font-size:13px}
+#pl-account .pa-personal progress {height:6px;margin:6px 0}
+#pl-account .pa-personal .pa-between,#pl-account .pa-byline {flex-wrap:wrap;gap:4px}
+#pl-account .pa-personal .pa-between:last-child {margin-top:6px}
+#pl-account .pa-personal small {font:11px/1.6 var(--font-mono);max-width:100%}
+#pl-account .pa-personal [data-account=corrections] {padding:3px 0;color:var(--inkblue);font-size:12px}
+#pl-account .pa-admin-link {background:var(--wash);color:var(--inkblue);margin:0 0 20px;font-weight:550}
+#pl-account .pa-filter {display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+#pl-account .pa-filter button {border:1px solid var(--line);border-radius:4px;padding:6px 10px;color:var(--dim);font-size:13px}
+#pl-account .pa-filter button[aria-pressed=true] {border-color:var(--blue);color:var(--inkblue);background:var(--wash)}
+#pl-account .pa-filter button:hover {color:var(--blue)}
+#pl-account.pa-reading {width:min(740px,95vw)}
+#pl-account .pa-byline {margin:8px 0 15px;color:var(--dim);font-size:12px}
+#pl-account .pa-search {display:grid;grid-template-columns:1.1fr 1fr .67fr;gap:7px;margin:14px 0 8px}
+#pl-account .pa-search>* {min-width:0;max-width:100%;font-size:13px}
+#pl-account .pa-results {max-height:43dvh}
+#pl-account .pa-review-row {display:grid;gap:6px;width:100%;padding:12px 8px;text-align:start;overflow-wrap:anywhere}
+#pl-account .pa-review-row+.pa-review-row {border-top:1px solid var(--line)}
+#pl-account .pa-review-row:is(:hover,:focus-visible){background:var(--wash)}
+#pl-account .pa-review-row .pa-between {flex-wrap:wrap;gap:2px}
+#pl-account .pa-review-row strong {font-size:14px;line-height:1.65}
+#pl-account .pa-review-row .pa-state {color:var(--inkblue)}
+#pl-account .pa-math {line-height:1.8;white-space:pre-line;overflow:auto;max-height:28dvh;margin:5px 0 14px;font-size:14px;max-width:100%;overflow-wrap:anywhere}
+#pl-account .pa-original {background:var(--desk);padding:12px;max-height:35dvh}
+#pl-account .pa-correction {border-top:1px solid var(--line);padding:12px 0}
+#pl-account .pa-correction .pa-note {display:block}
+#pl-account [data-form=saveNote] label {font-size:14px}
+#pl-account [data-form=saveNote] textarea {font-size:15px;line-height:1.6}
+@media(max-width:600px){
+  #pl-account .pa-search {grid-template-columns:1.3fr 1fr}
+  #pl-account .pa-search input {grid-column:1/-1}
+  #pl-account .pa-row:has([data-account=favorite]) .pa-description {min-width:90px}
+  #pl-account .pa-personal .pa-between {align-items:flex-start}
+  #pl-account .pa-note.pa-math {padding:9px}
+  #pl-account [data-form=saveNote] textarea {font-size:16px}
+}

@@ -186,7 +186,7 @@
         let result
         tx.oncomplete=()=>resolve(result)
         tx.onabort=()=>reject(Error('storage'))
-        if(op!=='save'&&op!=='remove'){
+        if(op!=='save'&&op!=='remove'&&op!=='favorite'){
           const req=records[op](arg)
           req.onsuccess=()=>{result=req.result}
           return
@@ -205,6 +205,15 @@
               else records.delete(project.id)
               return
             }
+            // Stars belong to this browser record, not the editable proof.
+            // Update only the flag, leaving the content revision and date alone.
+            if(op==='favorite'){
+              if(!same||!latest){result={stale:true};return}
+              if(project.favorite)latest.favorite=true
+              else delete latest.favorite
+              records.put(latest)
+              return
+            }
             if(viewOnly){
               const mode=project.mode
               if(!same||!latest?.[mode]){result={stale:true};return}
@@ -212,9 +221,14 @@
               latest[mode].selected=project[mode].selected
               latest[mode].view=project[mode].view
               records.put(latest)
+              result={favorite:latest.favorite===true}
               return
             }
             const saved={...project,localRevision:id()}
+            // A stale editor must not undo another tab's star. A new record
+            // (including a conflict copy) starts outside the favorites list.
+            if(same&&latest?.favorite===true)saved.favorite=true
+            else delete saved.favorite
             if(!same){
               saved.id=id()
               saved.created=Date.now()

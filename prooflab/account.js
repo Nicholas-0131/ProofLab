@@ -3,6 +3,54 @@
 (function(){
   'use strict'
   const words={
+    today:'今日 AI 用量|Your AI usage today|本日の AI 利用',
+    images:'其中图片|Images included|うち画像',
+    reset:'北京时间 0 点重置。小问、复核和重试分别计次，全站共用 100 次。|Resets at Beijing midnight. Subquestions, checks and retries count separately toward 100 site-wide calls.|北京時間0時にリセット。小問、再検証、再試行は個別に数え、全体で100回です。',
+    guestLimit:'访客共用同一公网 IP 的额度。登录后每天 50 次。|Guests on the same public IP share a limit. Sign in for 50 calls a day.|ゲスト枠は同じグローバルIPで共有します。ログインすると1日50回です。',
+    all:'全部|All|すべて',
+    favorites:'收藏夹|Favorites|お気に入り',
+    star:'收藏云端副本|Star cloud copy|クラウドのコピーをお気に入りに追加',
+    unstar:'取消云端收藏|Unstar cloud copy|クラウドのお気に入りから削除',
+    emptyStar:'点副本旁的星标，把常看的证明放在这里。|Use the star beside a copy to keep it here.|コピーの星印を押して、よく見る証明をここに保存できます。',
+    noticeTitle:'提交在线解题前|Before you submit|送信する前に',
+    notice:'题目会发给模型处理。为核对答案，管理员可按编号查看最近三个北京时间自然日的在线题目、追问、图片识别文字和模型回答，并给你写修正意见。|Questions are sent to the model. For quality review, the administrator can see online questions, follow-ups, image transcriptions and answers under a code for three Beijing calendar days, and send you corrections.|問題はモデルに送信されます。管理者は確認と訂正のため、北京時間の直近3日分のオンラインの問題、質問、画像の認識結果と回答を識別番号ごとに閲覧できます。',
+    imagesPrivacy:'审阅记录加密存放在香港，不含原图、邮箱或 IP 字段。请先遮盖姓名、学号等个人信息。未提交的草稿、收藏和私有云库不供审阅。|Reviews are encrypted in Hong Kong. They omit the original photo, email and IP fields. Cover names and student IDs. Unsent drafts, favorites and private copies stay out of review.|審査記録は香港で暗号化して保存します。原画像、メールアドレス欄、IP欄は含みません。氏名や学籍番号を隠してください。未送信の下書き、お気に入り、非公開のコピーは対象外です。',
+    agree:'同意并提交|Agree and submit|同意して送信',
+    decline:'暂不发送|Don’t send|送信しない',
+    scope:'本页本次使用期间有效，刷新后重新询问。|Applies until this page reloads.|このページを再読み込みするまで有効です。',
+    subject:'我的审阅编号|My review ID|自分の確認番号',
+    reviews:'题目审阅|Review submissions|提出内容の確認',
+    reviewIntro:'最近三个北京时间自然日的在线请求。每次模型调用单独显示，图片仅保留识别文字。|Online calls from the last three Beijing calendar days. Each model call is separate. Only image transcripts are kept.|北京時間の直近3日分です。モデルの呼び出しごとに表示し、画像は認識した文字だけを保存します。',
+    corrections:'我的修正意见|My corrections|自分への訂正',
+    sameBrowser:'访客请在提交时的浏览器查看。公用设备刷新后无法找回。|Guests must use the original browser. On a shared device, reloading ends access.|ゲストは送信時と同じブラウザでご確認ください。共用端末では再読み込み後は閲覧できません。',
+    none:'最近三天暂无修正意见。|No corrections in the last three days.|直近3日間の訂正はありません。',
+    query:'搜索题目或编号|Search question or ID|問題・番号で検索',
+    person:'按提交者筛选|Filter by submitter|提出者で絞り込む',
+    everyone:'全部提交者|All submitters|すべての提出者',
+    members:'登录账号|Accounts|アカウント',
+    visitors:'访客|Guests|ゲスト',
+    pending:'未修正|Uncorrected|未訂正',
+    corrected:'已修正|Corrected|訂正済み',
+    failed:'调用失败|Failed call|呼び出し失敗',
+    counterexample:'反例|Counterexample|反例',
+    proof:'证明|Proof|証明',
+    explanation:'解答|Solution|解答',
+    unresolved:'待确认|Unresolved|要確認',
+    transcription:'图片识别|Transcription|画像認識',
+    assist:'追问|Follow-up|追加質問',
+    noMatches:'没有匹配的提交记录。|No matching submissions.|該当する記録はありません。',
+    backReviews:'返回审阅列表|Back to submissions|一覧に戻る',
+    returnAccount:'返回账户|Back to account|アカウントに戻る',
+    question:'题目与追问|Question and follow-up|問題・追加質問',
+    answer:'模型原答|Original answer|元の回答',
+    absent:'没有可显示的文字|No text available|表示できるテキストがありません',
+    note:'修正意见|Correction|訂正内容',
+    publish:'向本题提交者显示这条修正|Show this correction to the submitter|提出者にこの訂正を表示',
+    noteInfo:'勾选并保存后，对方可在「账户 → 我的修正意见」查看。不勾选只存为管理员草稿，原回答保留。|Check and save to share under Account → My corrections. Leave unchecked for a private draft. The original is preserved.|チェックを入れて保存すると、提出者がアカウントから確認できます。未選択なら管理者の下書きです。元の回答は残ります。',
+    saveNote:'保存修正|Save correction|訂正を保存',
+    sharedNote:'已向提交者展示修正。|Correction shared with the submitter.|提出者に訂正を共有しました。',
+    savedNote:'已保存管理员草稿。|Private draft saved.|管理者の下書きを保存しました。',
+    state:'按状态筛选|Filter by status|状態で絞り込む',
     account:'账户|Account|アカウント',
     signIn:'登录 ProofLab|Sign in to ProofLab|ProofLab にログイン',
     signed:'已登录|Signed in|ログイン中',
@@ -93,6 +141,39 @@
   const hint=key=>`<p class="pa-hint">${t(key)}</p>`
   const changed=()=>document.dispatchEvent(new Event('prooflab:account'))
 
+  // Consent lasts for the current document, never across accounts or devices.
+  let accepted=false, scratch=''
+  function temporary(){
+    if(!config.shared())return {}
+    if(!scratch)scratch=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('')
+    return {temporary:scratch}
+  }
+  async function permission(signal){
+    if(!accepted){
+      if(signal.aborted||document.getElementById('pl-consent'))return null
+      const d=document.createElement('dialog')
+      d.id='pl-consent'
+      d.className='pl'
+      d.setAttribute('aria-labelledby','pl-consent-title')
+      d.innerHTML='<h2 id="pl-consent-title">'+t('noticeTitle')+'</h2><p>'+t('notice')+'</p><p>'+t('imagesPrivacy')+
+        '</p>'+hint('scope')+'<div class="pa-actions">'+btn('decline','quiet')+btn('agree','primary')+'</div>'
+      document.body.append(d)
+      accepted=await new Promise(resolve=>{
+        const stop=()=>{if(d.open)d.close()}
+        signal.addEventListener('abort',stop,{once:true})
+        d.addEventListener('close',()=>{
+          signal.removeEventListener('abort',stop)
+          d.remove()
+          resolve(d.returnValue==='agree'&&!signal.aborted)
+        },{once:true})
+        d.querySelector('[data-account=decline]').onclick=stop
+        d.querySelector('[data-account=agree]').onclick=()=>d.close('agree')
+        d.showModal()
+      })
+    }
+    return accepted?{reviewNotice:'classroom-1',...temporary()}:null
+  }
+
   function label(button) {
     const name=t('account')+(signed?' · '+t('signed'):'')
     button.title=name
@@ -154,10 +235,11 @@
       guest.hidden=Boolean(user)
       shared.checked=config.shared()
       const tabs=['cloud','local',...(user?.admin===true?['admin']:[])]
-      const active=view==='revoke'?'admin':['loading','remove'].includes(view)?'cloud':view
+      dialog.classList.toggle('pa-reading',['reviews','submission'].includes(view))
+      const active=['reviews','submission','revoke'].includes(view)?'admin':['loading','remove'].includes(view)?'cloud':view
       content.innerHTML=(user?`<div class="pa-between pa-user"><bdi>${esc(user.email)}</bdi>${btn('logout','quiet')}</div>
           ${view==='review'?'':`<div class="pa-tabs" role="group" aria-label="${t('account')}">${tabs.map(key=>
-            `<button type="button" data-account="${key}" aria-pressed="${key===active}">${t(key)}</button>`).join('')}</div>`}`:'')+html
+            `<button type="button" data-account="${key}" aria-pressed="${key===active}">${t(key)}</button>`).join('')}</div>`}`:'')+(['email','cloud'].includes(view)?usageBar():'')+html
       dialog.scrollTop=0
     }
     function emailForm() {
@@ -196,14 +278,97 @@
       </form>`)
     }
     const empty=key=>`<p class="pa-empty">${t(key)}</p>`
+    let personal=null,reviews=[],detail=null,query='',person='everyone',state='all'
+    const identity=id=>id?(String(id).startsWith('guest-')?t('visitors'):t('members'))+' · '+String(id).split('-').at(-1):''
+    const kind=v=>['proof','counterexample','explanation','transcription','unresolved','assist'].includes(v)?t(v):t('failed')+' ('+v+')'
+    const renderMath=value=>window.ProofCore&&config.math?config.math(String(value||t('absent'))):esc(value||t('absent'))
+    function usageBar(){
+      if(!personal?.classroom)return ''
+      const v=personal.limits
+      return `<div class="pa-personal">
+        ${v?`<div class="pa-between"><strong>${t('today')} · ${Number(v.used)} / ${Number(v.limit)}</strong>
+        ${v.photoLimit!==null?`<span>${t('images')} ${Number(v.photos)} / ${Number(v.photoLimit)}</span>`:''}</div>
+        <progress value="${Number(v.used)}" max="${Number(v.limit)}" aria-label="${t('today')}"></progress>`:''}
+        <p class="pa-hint">${user?'':t('guestLimit')+' '}${t('reset')}</p>
+        <div class="pa-between"><small>${personal.subject?esc(t('subject')+' · '+identity(personal.subject)):''}</small>${btn('corrections','quiet')}</div></div>`
+    }
+    async function corrections(){
+      const data=await api('corrections',{actor:user?.email||null,...temporary()})
+      if(!Array.isArray(data.corrections))throw Error('unavailable')
+      render('corrections',`<div class="pa-between"><h3>${t('corrections')}</h3>${btn('returnAccount','quiet')}</div>
+        ${user?'':hint('sameBrowser')}
+        ${data.corrections.length?data.corrections.map(r=>`<section class="pa-correction"><small>${esc(date(r.at))}</small>
+          <div class="pa-math">${renderMath(r.problem)}</div><div class="pa-note pa-math">${renderMath(r.note)}</div></section>`).join(''):empty('none')}`)
+    }
+    const option=(id,label,val)=>`<option value="${esc(id)}" ${id===val?'selected':''}>${esc(label)}</option>`
+    function showRows(){
+      const q=query.trim().toLowerCase()
+      let shown=0
+      const list=reviews.map((r,i)=>{
+        const group=r.member.startsWith('guest-')?'visitors':'members'
+        if(!['everyone',group,r.member].includes(person))return ''
+        if(!['all',r.corrected?'corrected':'pending',r.status,r.status.startsWith('ai')?'failed':''].includes(state))return ''
+        if(q&&!(r.problem+' '+r.member+' '+identity(r.member)).toLowerCase().includes(q))return ''
+        shown++
+        return `<button type="button" class="pa-review-row" data-account="viewSubmission" data-index="${i}">
+          <span class="pa-between"><small>${esc(identity(r.member))}</small><small>${esc(date(r.at))}</small></span>
+          <strong>${esc(r.problem||t('absent'))}</strong>
+          <span class="pa-state">${esc(kind(r.status))}${r.corrected?' · ✓ '+t('corrected'):''}</span></button>`
+      }).join('')
+      find('.pa-results').innerHTML=list||empty('noMatches')
+      find('.pa-result-count').textContent=shown+' / '+reviews.length
+    }
+    function drawReviews(){
+      const ids=[...new Set(reviews.map(r=>r.member))]
+      if(!['everyone','members','visitors',...ids].includes(person))person='everyone'
+      render('reviews',`<div class="pa-between"><h3>${t('reviews')} <small class="pa-result-count"></small></h3>
+        ${btn('refresh','square quiet','refresh')}</div>${hint('reviewIntro')}
+        <div class="pa-search"><input type="search" name="query" aria-label="${t('query')}" placeholder="${t('query')}" value="${esc(query)}">
+        <select name="person" aria-label="${t('person')}">${['everyone','members','visitors'].map(id=>option(id,t(id),person)).join('')}
+        ${ids.map(id=>option(id,identity(id),person)).join('')}</select>
+        <select name="state" aria-label="${t('state')}">${['all','pending','corrected','counterexample','unresolved','failed','proof','assist','explanation','transcription'].map(id=>option(id,t(id),state)).join('')}</select></div>
+        <div class="pa-results pa-list"></div>`)
+      find('[name=query]').oninput=e=>{query=e.target.value;showRows()}
+      find('[name=person]').onchange=e=>{person=e.target.value;showRows()}
+      find('[name=state]').onchange=e=>{state=e.target.value;showRows()}
+      showRows()
+    }
+    async function loadReviews(){
+      if(!user?.admin)throw Error('denied')
+      const result=await api('reviews')
+      if(!Array.isArray(result.reviews))throw Error('unavailable')
+      reviews=result.reviews
+      drawReviews()
+    }
+    function showSubmission(r){
+      if(!r?.id)throw Error('unavailable')
+      detail=r
+      render('submission',`<div class="pa-between">${btn('backReviews','quiet')}<small>${esc(date(r.at))}</small></div>
+        <div class="pa-between pa-byline"><bdi>${esc(identity(r.member))}</bdi><strong>${esc(kind(r.status))}</strong></div>
+        <h3>${t('question')}</h3><div class="pa-math">${renderMath(r.problem)}</div>
+        <h3>${t('answer')}</h3><div class="pa-math pa-original">${renderMath(r.answer)}</div>
+        <form data-form="saveNote" class="pa-stack">
+          <label class="pl-field">${t('note')}<textarea name="note" maxlength="2000" rows="4">${esc(r.note)}</textarea></label>
+          <label><input type="checkbox" name="publish" ${r.corrected?'checked':''}>${t('publish')}</label>
+          ${hint('noteInfo')}${submit('saveNote')}</form>`)
+    }
+    let favoritesOnly=false
+    function drawCloud(){
+      const starred=items.filter(p=>p.favorite)
+      const star=p=>'<svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-linejoin="round" stroke-width="1.7" fill="'+(p.favorite?'currentColor':'none')+'" aria-hidden="true"><path d="m12 2.5 3 6.2 6.8 1-4.9 4.8 1.2 6.7-6.1-3.1-6.1 3.1 1.2-6.7-4.9-4.8 6.8-1Z"/></svg>'
+      const rows=items.map((p,i)=>!favoritesOnly||p.favorite?`<div class="pa-row">
+          <button class="pl-btn square quiet pl-favorite" type="button" data-account="favorite" data-index="${i}" aria-pressed="${Boolean(p.favorite)}" title="${t(p.favorite?'unstar':'star')}" aria-label="${t(p.favorite?'unstar':'star')} · ${esc(p.title)}">${star(p)}</button>
+          ${project(p)}<div class="pa-buttons">${btn('open','','',`data-index="${i}"`)}
+          ${btn('remove','quiet square danger','remove',`data-index="${i}"`)}</div></div>`:'').join('')
+      render('cloud',`<div class="pa-between">${hint('manual')}${btn('refresh','square quiet','refresh')}</div>
+        <div class="pa-filter">${['all','favorites'].map((k,i)=>`<button type="button" data-account="${k}" aria-pressed="${favoritesOnly===!!i}">${t(k)} · ${i?starred.length:items.length}</button>`).join('')}</div>
+        ${rows?`<div class="pa-list">${rows}</div>`:empty(favoritesOnly?'emptyStar':'emptyCloud')}`)
+    }
     async function cloud() {
       const {projects}=await api('list')
       if(!Array.isArray(projects))throw Error('unavailable')
       items=projects
-      render('cloud',`<div class="pa-between">${hint('manual')}${btn('refresh','square quiet','refresh')}</div>
-        ${items.length?`<div class="pa-list">${items.map((p,i)=>`<div class="pa-row">
-          ${project(p)}<div class="pa-buttons">${btn('open','','',`data-index="${i}"`)}
-          ${btn('remove','quiet square danger','remove',`data-index="${i}"`)}</div></div>`).join('')}</div>`:empty('emptyCloud')}`)
+      drawCloud()
     }
     function confirmAction(key,index) {
       const item=items[index],remove=key==='remove'
@@ -236,6 +401,7 @@
         <div class="pa-between pa-usage"><div>${t('usage')} <strong>${used} / ${limit}</strong>
           <progress value="${used}" max="${limit}" aria-label="${t('usage')}"></progress></div>
           ${btn(paused?'resume':'pause')}</div>
+        ${personal?.classroom?btn('reviews','wide pa-admin-link'):''}
         <h3>${t('invites')}</h3>${hint('once')}
         <form class="pa-between" data-form="create" autocomplete="off">
           <input name="label" aria-label="${t('label')}" placeholder="${t('label')}" maxlength="40">
@@ -250,7 +416,7 @@
       if(!config.api||!dialog.open)throw Error('unavailable')
       // The server checks this against the session on each request. Another
       // tab can change accounts between two uploads from the same selection.
-      if(!['me','send','verify','logout'].includes(action)) {
+      if(!['me','send','verify','logout','corrections'].includes(action)) {
         if(!user?.email)throw Error('login')
         data={...data,actor:user.email}
       }
@@ -267,7 +433,7 @@
       finally {clearTimeout(timer)}
       if(!dialog.open||!body||typeof body!=='object'||Array.isArray(body))throw Error('unavailable')
       if(!response.ok||body.error||body.ok===false)throw Error(body.error||'unavailable')
-      if(['send','logout','pause','revoke','remove'].includes(action)&&body.ok!==true)throw Error('unavailable')
+      if(['send','logout','pause','revoke','remove','favorite'].includes(action)&&body.ok!==true)throw Error('unavailable')
       return body
     }
     function setUser(value) {
@@ -275,9 +441,10 @@
       signed=Boolean(user)
       refreshButtons()
     }
-    async function signedOut() {
+    async function signedOut(info=null) {
       setUser(null)
-      items=[]
+      personal=info;accepted=false;scratch=''
+      items=[];reviews=[];detail=null;query='';person='everyone';state='all';favoritesOnly=false
       current=null
       email=invite=''
       emailForm()
@@ -287,10 +454,11 @@
     }
     async function session() {
       render('checking',hint('checking'))
-      const info=await api('me')
+      const info=await api('me',{details:true,...temporary()})
+      personal=info
       if(!info.enabled)throw Error('unavailable')
       if(!info.user) {
-        if(signed)return signedOut()
+        if(signed)return signedOut(info)
         return emailForm()
       }
       if(!info.user.email)throw Error('unavailable')
@@ -326,6 +494,7 @@
       }
       current=null
       render('loading',hint('loading'))
+      favoritesOnly=false
       await cloud()
       setStatus(t('copiedCount')+' · '+saved)
     }
@@ -341,19 +510,56 @@
         case 'verify': {
           const result=await api('verify',{email,code:find('input[name=code]').value.trim()})
           if(!result.user?.email)throw Error('unavailable')
+          const reload=!!personal?.classroom
           setUser(result.user)
+          accepted=false
           changed()
-          return landing()
+          return reload?session():landing()
         }
         case 'edit':return emailForm()
         case 'logout':
           await api('logout')
-          return signedOut()
+          await signedOut()
+          return session()
         case 'shared':
+          accepted=false
           try {await config.setShared(shared.checked)}
           finally {shared.checked=config.shared()}
           if(screen==='email')find('input[name=email]').autocomplete=shared.checked?'off':'email'
           return
+        case 'all':case 'favorites':
+          favoritesOnly=action==='favorites'
+          return drawCloud()
+        case 'favorite': {
+          const item=items[button.dataset.index]
+          const favorite=!item.favorite
+          await api('favorite',{id:item.id,favorite})
+          item.favorite=favorite
+          const list=find('.pa-list'),top=list?.scrollTop||0
+          drawCloud()
+          const next=find('.pa-list')
+          if(next)next.scrollTop=top
+          find('[data-account=favorite][data-index="'+button.dataset.index+'"]')?.focus({preventScroll:true})
+          return
+        }
+        case 'returnAccount':return session()
+        case 'corrections':return corrections()
+        case 'reviews':return loadReviews()
+        case 'backReviews':return drawReviews()
+        case 'viewSubmission':{
+          const info=await api('review',{id:reviews[button.dataset.index].id})
+          return showSubmission(info.review)
+        }
+        case 'saveNote':{
+          const note=find('[name=note]').value.trim(),corrected=find('[name=publish]').checked
+          if(corrected&&!note)throw Error('invalid')
+          const {review}=await api('annotate',{id:detail.id,note,corrected})
+          if(review?.id!==detail.id)throw Error('unavailable')
+          const row=reviews.find(v=>v.id===review.id)
+          if(row)row.corrected=review.corrected
+          showSubmission(review)
+          return setStatus(t(corrected?'sharedNote':'savedNote'))
+        }
         case 'retryCloud':
         case 'cloud':return cloud()
         case 'local':return local()
@@ -377,7 +583,7 @@
           await cloud()
           return setStatus(t('deleted'))
         }
-        case 'refresh':return screen==='admin'?admin():cloud()
+        case 'refresh':return screen==='reviews'?loadReviews():screen==='admin'?admin():cloud()
         case 'admin':return admin()
         case 'pause':
         case 'resume':
@@ -413,7 +619,7 @@
       saved=0
       setStatus()
       pending=true
-      locked=['verify','logout','shared','create','pause','resume','remove','revoke','upload','open'].includes(action)
+      locked=['saveNote','favorite','verify','logout','shared','create','pause','resume','remove','revoke','upload','open'].includes(action)
       controls.disabled=true
       find('[data-account=close]').disabled=guest.disabled=locked
       dialog.setAttribute('aria-busy','true')
@@ -473,5 +679,5 @@
     dialog.showModal()
     run('retry')
   }
-  window.ProofAccount={init,button,save:(data,title)=>show({data,title})}
+  window.ProofAccount={init,button,permission,save:(data,title)=>show({data,title})}
 })()

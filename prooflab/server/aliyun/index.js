@@ -111,7 +111,7 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
         const action=path.slice((prefix+'account/').length)
         if(!accounts)return action==='me'?reply(200,{enabled:false,user:null}):fail(503,'unavailable')
         let body
-        try{body=JSON.parse(readBody(event,action==='put'?550*1024:4096))}
+        try{body=JSON.parse(readBody(event,action==='put'?550*1024:action==='annotate'?16*1024:4096))}
         catch(err){return fail(400,err.message==='size'?'tooLarge':'invalid')}
         try{
           const data=await accounts.route(action,body,cookies,ip,value=>{headers['Set-Cookie']=value})
@@ -131,7 +131,7 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
         // Offline copies may check public availability but cannot submit.
         headers['Access-Control-Allow-Origin']='*'
         delete headers['Access-Control-Allow-Credentials']
-        return reply(200,{enabled,model,vision:enabled,...(accounts?{accounts:true}:{})})
+        return reply(200,{enabled,model,vision:enabled,...(accounts?{accounts:true,classroom:true}:{})})
       }
       if(request.get('x-prooflab-client')!=='1')return fail(403,'aiDenied')
       if(!/^application\/json(?:\s*;|$)/i.test(request.get('content-type')||''))return fail(415,'aiInput')
@@ -139,18 +139,34 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
       if(Number(declared)>maxBody)return fail(413,'aiInput')
       if(!enabled)return fail(503,'aiMissing')
       if(typeof ip!=='string'||!isIP(ip))return fail(503,'aiUpstream')
-      let options
+      let options,metadata
       try{
         const body=readBody(event,maxBody)
         options=decodePayload(body,Buffer.byteLength(body),assist,declared)
+        if(accounts){
+          // No retrospective collection from browser tabs without disclosure.
+          const {reviewNotice,temporary}=JSON.parse(body)
+          if(reviewNotice!=='classroom-1')return fail(400,'aiNotice')
+          if(temporary!==undefined&&(typeof temporary!=='string'||!/^[0-9a-f]{64}$/.test(temporary)))return fail(400,'aiInput')
+          metadata={temporary}
+        }
       }
       catch(err){return fail(err.message==='size'?413:400,'aiInput')}
       // Any ambiguous reservation result must fail closed before a paid call.
-      const denied=await reserveSlot(db,access.identity?'member-'+access.identity:ip)
-      if(denied==='aiQuota'||denied==='aiBusy')return fail(429,denied)
+      const photo=Array.isArray(options.messages[1].content)
+      const denied=await reserveSlot(db,access.identity?'member-'+access.identity:ip,Date.now(),photo)
+      if(['aiQuota','aiBusy','aiDaily','aiPhotoDaily'].includes(denied))return fail(429,denied)
       if(denied!==null)return fail(503,'aiUpstream')
-      const result=await requestProof(options,assist,key,AbortSignal.timeout(120000),fetchImpl)
-      if(result.status===401||result.status===402)return fail(503,'aiUpstream')
+      const who=accounts?.subject(access.identity,origin===frontend?cookies:'',metadata?.temporary,
+        value=>{if(origin===frontend)headers['Set-Cookie']=value})
+      let result
+      try{result=await requestProof(options,assist,key,AbortSignal.timeout(120000),fetchImpl)}catch{}
+      if(!result||result.status===401||result.status===402)result={status:503,body:{error:'aiUpstream'}}
+      if(accounts){
+        // A temporary review-store failure must never cause another paid call.
+        try{await accounts.reviews.record(who,options,result)}
+        catch{console.error('Classroom archive unavailable')}
+      }
       return reply(result.status,result.body)
     }catch{
       return fail(503,'aiUpstream')
