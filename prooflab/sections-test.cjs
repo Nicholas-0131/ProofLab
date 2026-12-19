@@ -16,6 +16,7 @@ const expected = [
   { id:'(2)(ii)', question:shared+'\n'+right }
 ]
 assert.deepEqual(split(ellipse), expected)
+assert.deepEqual(split(ellipse,true),expected.map(s=>({...s,stem:preamble})))
 assert.deepEqual(split(ellipse.replaceAll('`','')), expected.map(p => ({...p, question:p.question.replaceAll('`','')})))
 assert.deepEqual(split(ellipse.replaceAll('\n\n',' ')), expected)
 assert.deepEqual(split(ellipse.replace('(1)','（１）').replace('(2)','（２）').replace('(i)','（ⅰ）').replace('(ii)','（ⅱ）')), expected)

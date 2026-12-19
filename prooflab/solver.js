@@ -51,7 +51,7 @@
       ? ['。',', ','. '].map(sep=>hypotheses.replace(/[.。,，]+$/,'')+sep+problem)
       : [problem]
     for(const request of requests) {
-      for(const solve of [window.proveDeRham,window.proveManifold,window.proveIntegral,window.proveMatrix,window.proveLogic,window.proveSets,window.proveAlgebra,window.proveAnalysis,
+      for(const solve of [window.proveSphereDegree,window.proveDeRham,window.proveManifold,window.proveIntegral,window.proveMatrix,window.proveLogic,window.proveSets,window.proveAlgebra,window.proveAnalysis,
         window.proveIdentity,window.proveQuadratic,window.proveClassic,window.proveGroup]) {
         if(!solve)continue
         const result=solve(request)

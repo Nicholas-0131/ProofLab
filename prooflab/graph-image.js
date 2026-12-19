@@ -97,7 +97,7 @@
     }
   }
 
-  function paint(root,cards){
+  function paint(root,cards,notice){
     const edges=root.querySelector('.pfc-edges')
     const rects=cards.map(el=>el.getBoundingClientRect())
     if(edges.childElementCount){
@@ -105,7 +105,7 @@
       rects.push(new DOMRect(b.x+r.left,b.y+r.top,b.width,b.height))
     }
     const left=Math.floor(Math.min(...rects.map(r=>r.left)))-32
-    const top=Math.floor(Math.min(...rects.map(r=>r.top)))-32
+    const top=Math.floor(Math.min(...rects.map(r=>r.top)))-32-(notice?34:0)
     const width=Math.ceil(Math.max(...rects.map(r=>r.right)))-left+32
     const height=Math.ceil(Math.max(...rects.map(r=>r.bottom)))-top+32
     // Bound backing memory on mobile, never cut off a large diagram.
@@ -122,6 +122,13 @@
     ctx.fillStyle=vars.getPropertyValue('--pf-grid')
     for(let y=12;y<height;y+=20)for(let x=12;x<width;x+=20){
       ctx.beginPath();ctx.arc(x,y,.76,0,Math.PI*2);ctx.fill()
+    }
+    if(notice){
+      ctx.fillStyle=vars.getPropertyValue('--inkblue').trim()||'#3054a0'
+      ctx.font='14px system-ui, sans-serif'
+      ctx.textAlign='center'
+      ctx.fillText(notice,width/2,32,width-26)
+      ctx.textAlign='start'
     }
     ctx.translate(-left,-top)
     drawSvg(ctx,edges)
@@ -173,7 +180,8 @@
       const boxes=cards.map(c=>c.getBoundingClientRect())
       if(boxes.some((r,i)=>boxes.slice(0,i).some(b=>r.left<b.right+2&&r.right>b.left-2&&
         r.top<b.bottom+2&&r.bottom>b.top-2)))graph.layout(false)
-      return await paint(stage.querySelector('.pfc-root'),cards)
+      const root=stage.querySelector('.pfc-root')
+      return await paint(root,cards,nodes[0]?.reading&&root.getAttribute('aria-label'))
     }finally{
       graph?.destroy()
       stage.remove()

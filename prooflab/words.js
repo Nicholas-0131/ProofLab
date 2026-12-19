@@ -1,4 +1,11 @@
 window.ProofWords = {
+  answerGraph:'查看证明逻辑图|View proof graph|証明の論理図を見る',
+  readingGraph:'查看解答步骤图|View solution steps|解答の手順を見る',
+  readingInfo:'解答步骤图 · 箭头只表示原文顺序，未核实逻辑依赖。|Solution steps · Arrows follow the text. Logical dependencies are unverified.|解答の手順 · 矢印は原文の順序を示します。論理的な依存関係は未確認です。',
+  readingStep:'段落|Passage|段落',
+  readingPrev:'上一段|Previous passage|前の段落',
+  readingAll:'完整解答|Full solution|解答全文',
+  graphWait:'本轮解答结束后可查看，或先暂停解答。|Open after this run finishes or pause it first.|解答が終わるか一時停止すると開けます。',
   cloudSave:'保存到个人云库|Save a cloud copy|クラウドに保存',
   readOnly:'只识别题目|Read problem only|問題だけ読み取る',
   readWait:'正在识别题目|Reading the problem|問題を読み取り中',

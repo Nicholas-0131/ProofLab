@@ -233,6 +233,8 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
 .pl-proof-link span {text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
 .pl-proof-link:hover span {text-decoration-thickness:2px}
 .pl-part-answer .pl-proof-link {margin-top:6px}
+.pl-part-answer .pl-proof-link:disabled {opacity:.65;cursor:wait}
+#pl-reading {text-align:center}
 .pl .pl-btn[data-act=returnParts] {margin-bottom:9px;white-space:normal}
 .pl .pl-image-export {padding:13px;background:var(--desk);border-radius:9px;display:grid;gap:9px}
 .pl .pl-image-export label {font-size:13px;display:flex;align-items:center}
@@ -372,11 +374,11 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
 .pl-entry,.pl button.pl-example,dialog.pl,.pl-project {border-radius:4px}
 
 /* Also visible on phones where both side panels can be hidden. */
-#pl-translation:not([hidden]) {
+#pl-reading:not([hidden]), #pl-translation:not([hidden]) {
   display:flex; flex:none; align-items:center; justify-content:center;
   gap:8px; padding:4px 14px; background:var(--wash); border-bottom:1px solid var(--line);
   color:var(--inkblue); font-size:13px; line-height:1.45;
 }
 #pl-translation span {min-width:0; overflow-wrap:anywhere}
 #pl-translation button.pl-btn {flex:none; color:var(--inkblue); font-size:13px; text-decoration:underline; text-underline-offset:3px}
-@media(max-width:480px){#pl-translation:not([hidden]) {font-size:12px; padding:5px 9px; gap:3px}}
+@media(max-width:480px){#pl-reading:not([hidden]), #pl-translation:not([hidden]) {font-size:12px; padding:5px 9px; gap:3px}}

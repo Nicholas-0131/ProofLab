@@ -213,11 +213,11 @@
 
     function createCard(n) {
       const el = html('div','node',cards)
-      attrs(el,{tabindex:0,role:'button','data-id':n.id,'aria-label':t(n.type)+' · '+n.title})
+      attrs(el,{tabindex:0,role:'button','data-id':n.id,'aria-label':t(n.reading?'readingStep':n.type)+' · '+n.title})
       el.classList.add('pfc-type-' + n.type)
       const tag=html('div','tag',el)
       icon(tag,n.type)
-      tag.append(t(n.type))
+      tag.append(t(n.reading?'readingStep':n.type))
       const flags=html('span','flags',tag)
       function flag(key) {
         const el=html('span',key,flags)
@@ -367,7 +367,7 @@
       list.forEach(n=>resize.unobserve(n.el))
       list=graph.list
       index=graph.index
-      root.setAttribute('aria-label',t('graph'))
+      root.setAttribute('aria-label',t(data.nodes[0]?.reading?'readingInfo':'graph'))
       map.setAttribute('aria-label',t('map'))
       for (const b of bar.querySelectorAll('button')) {
         b.title=t(b.dataset.name)

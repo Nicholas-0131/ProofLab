@@ -23,7 +23,7 @@
     return { kind: letter ? 'letter' : 'roman', n: letter ? token.charCodeAt(0)-96 : roman.indexOf(token)+1, id: '(' + token + ')' }
   }
 
-  function split(problem) {
+  function split(problem,includeStem=false) {
     if (typeof problem !== 'string' || problem.length > 64000) return []
     const s = scanText(problem)
     const markers = []
@@ -71,7 +71,9 @@
         const question = nested && root.text ? root.text + '\n' + leaf.text : leaf.text
         // Bare equation lists and numbered assumptions are not separate tasks.
         if (!prompt.test(leaf.view) && !(nested && prompt.test(root.view))) return []
-        result.push({ id, question })
+        const part={id,question}
+        if(includeStem)part.stem=problem.slice(0,markers[0].start).trim()
+        result.push(part)
       }
     }
     return result

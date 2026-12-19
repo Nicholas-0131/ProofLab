@@ -116,6 +116,7 @@
       if(typeof data.prefs?.[key]==='string') prefs[key]=data.prefs[key].slice(0,2000)
     }
     return {title:cleanText(data.title||problem,true),problem,subject:cleanText(data.subject),nodes,prefs,
+      ...(data.reading===true&&data.mode!=='guide'?{reading:true}:{}),
       ...(['zh','en','ja'].includes(data.proofLanguage)?{proofLanguage:data.proofLanguage}:{}),
       mode:data.mode==='guide'?'guide':'tree',example:isID(data.example)?data.example:'',
       source:data.source==='deepseek'?'ai':['rules','model','ai'].includes(data.source)?data.source:''}
@@ -148,8 +149,11 @@
         '\\renewcommand{\\proofname}{'+names[1]+'}','\\begin{document}')
     }
     if(['model','ai','deepseek'].includes(project.source))out.push('% AI-generated draft. Check the mathematical arguments before using it.')
-    out.push('\\begin{theorem}',mixed(project.problem),'\\end{theorem}','\\begin{proof}')
-    const issues=audit(project.nodes)
+    if(project.reading){
+      const note=tr(['按原文顺序排列的解答，逻辑依赖未经核实。','Solution in reading order. Logical dependencies are unverified.','原文順の解答です。論理的な依存関係は未確認です。'])
+      out.push('\\noindent\\textit{'+note+'}\\par',mixed(project.problem))
+    }else out.push('\\begin{theorem}',mixed(project.problem),'\\end{theorem}','\\begin{proof}')
+    const issues=project.reading?new Map():audit(project.nodes)
     for(const n of order(project.nodes)) {
       if(n.type==='lemma') out.push('\\begin{lemma}')
       out.push('\\par\\textbf{'+mixed(n.title)+'.} '+mixed(n.text))
@@ -159,7 +163,7 @@
       if(issues.get(n.id)) out.push('\\textbf{['+names[3]+']}')
     }
     if(issues.get('')==='noGoal') out.push('\\textbf{['+names[3]+']}')
-    out.push('\\end{proof}')
+    if(!project.reading)out.push('\\end{proof}')
     if(full) out.push('\\end{document}')
     return out.join('\n')+'\n'
   }

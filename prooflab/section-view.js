@@ -67,6 +67,23 @@
         btn.setAttribute('aria-label',p.id+' '+t(label))
         btn.title=t(label)
         const box=blocks[i].lastElementChild
+        if(p.graph){
+          if(!box.querySelector('[data-act=viewAnswer]')){
+            box.innerHTML=p.html+ui.answerLink(p.graph)
+            box.querySelector('[data-act=viewAnswer]').onclick=e=>{
+              e.stopPropagation()
+              if(working)return
+              last.selection=selected
+              try{ui.viewAnswer(p.graph,p)}catch(err){error(err)}
+            }
+          }
+          // Opening a project closes the dialog and aborts its request.
+          // Wait for the queue or a deliberate pause before leaving it.
+          const link=box.querySelector('[data-act=viewAnswer]')
+          link.disabled=working
+          link.title=working?t('graphWait'):''
+          return
+        }
         if(p.answer&&box.dataset.complete==='yes')return
         if(p.answer){
           box.innerHTML=p.html
@@ -117,6 +134,7 @@
         p.html=segments.map(s=>s.title?'<h4>'+esc(s.title)+'</h4>':'<p>'+render(s.value)+'</p>').join('')
       }
       p.done=!p.clarify
+      if(p.done&&!p.review)p.graph=ui.partGraph(reply,p)
     }
     async function run(single){
       if(working||!alive())return

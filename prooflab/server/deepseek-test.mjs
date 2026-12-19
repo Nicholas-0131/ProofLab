@@ -81,6 +81,48 @@ test('a JPEG can supply the whole problem for a graph, with a separate transcrip
   assert.equal(JSON.parse(calls[0].body).messages[1].content[1].image_url.url,image)
 })
 
+
+test('long answers, image solutions and subquestions all request the full graph in a single call',async t=>{
+  const image='data:image/jpeg;base64,'+readFileSync(new URL('../../favicon.jpg',import.meta.url)).toString('base64')
+  const problem='求正交变换在单位球面上的映射度。'
+  const graph={verdict:'proof',title:'球面映射度',subject:'拓扑学',steps:[
+    {id:1,type:'hypothesis',title:'正交变换',text:'设 $A$ 正交，球面维数至少为一。',from:[]},
+    {id:2,type:'lemma',title:'唯一原像',text:'每个点均有唯一原像。',
+      detail:'逆为 $A^T$ 的限制，故是微分同胚。',from:[1]},
+    {id:3,type:'lemma',title:'比较定向',text:'切映射的定向符号等于 $\\det A$。',
+      detail:'比较外法向在前的基，$A$ 将单位外法向送到像点的单位外法向。',from:[1]},
+    {id:4,type:'conclusion',title:'局部度求和',text:'唯一原像的局部度为 $\\det A$，即为映射度。',from:[2,3]}
+  ]}
+  for(const data of [{problem},{problem,image},{problem,section:{id:'(2)',question:problem}}]){
+    const expected=data.image?{...graph,transcription:problem}:graph
+    const {send,calls}=await local(t,()=>completion(expected))
+    assert.deepEqual(await send({...data,language:'zh'}),{status:200,body:expected})
+    assert.equal(calls.length,1)
+    const {messages,max_tokens}=JSON.parse(calls[0].body)
+    const prompt=messages[0].content
+    assert.match(prompt,/2 to 30 meaningful steps/)
+    assert.match(prompt,/earlier ids actually needed together/)
+    assert.match(prompt,/independently from the common premises/)
+    assert.match(prompt,/outward normal first/)
+    assert.match(prompt,/"verdict":"proof".*"detail":/)
+    assert.match(prompt,/Only if a complete answer cannot be faithfully represented/)
+    assert.doesNotMatch(prompt,/awkward or too long|Do not produce a graph/)
+    assert.equal(max_tokens,12288)
+  }
+})
+
+test('transcription mode does not ask for proof steps',async t=>{
+  const image='data:image/jpeg;base64,'+readFileSync(new URL('../../favicon.jpg',import.meta.url)).toString('base64')
+  const transcription='若 $x>0$，证明 $x^2>0$。'
+  const {send,calls}=await local(t,()=>completion({verdict:'explanation',message:'OCR',transcription}))
+  assert.deepEqual(await send({language:'zh',image,readOnly:true}),{status:200,body:{transcription}})
+  assert.equal(calls.length,1)
+  const {messages,max_tokens}=JSON.parse(calls[0].body)
+  assert.match(messages[0].content,/Transcribe only/)
+  assert.doesNotMatch(messages[0].content,/"verdict":"proof"/)
+  assert.equal(max_tokens,8192)
+})
+
 test('only proof data is sent to DeepSeek and only the proof is returned',async t=>{
   const {send,calls}=await local(t,()=>completion({...proof,reasoning_content:'private-reasoning',
     steps:proof.steps.map(step=>({...step,notes:'provider-detail'}))}))
@@ -160,7 +202,9 @@ test('one section keeps its parent context, previous results and conditional int
     assert.match(prompt,/"verdict":"explanation"/)
     assert.match(prompt,/"verdict":"counterexample".+"correction"/)
     assert.match(prompt,/"verdict":"unresolved"/)
-    assert.doesNotMatch(prompt,/"verdict":"proof"/)
+    assert.match(prompt,/"verdict":"proof"/)
+    assert.match(prompt,/Node ids must be local to this part/)
+    assert.doesNotMatch(prompt,/Do not produce a graph/)
     assert.equal(thinking.type,brief?'disabled':'enabled')
     assert.equal(reasoning_effort,brief?undefined:'high')
     assert.equal(max_tokens,brief?8192:12288)

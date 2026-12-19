@@ -253,6 +253,7 @@
     const p={id:C.id(),example,title,problem,subject,mode,source,created:Date.now(),prefs:{...customPrefs},
       [mode]:{nodes:C.clone(nodes),selected:data.selected||[],read:false}}
     if(languages.includes(data.proofLanguage))p.proofLanguage=data.proofLanguage
+    if(data.reading===true&&mode==='tree')p.reading=true
     if(data.request)p.request=data.request
     if(data.repair)p.repair=data.repair
     if(data.recognized)p.recognized=data.recognized
@@ -449,24 +450,57 @@
     home()
     $('pl-input').focus()
   }
+  // Keep explicit dependencies when present. Plain replies can only
+  // supply reading order. Never manufacture a proof from a refusal.
+  function answerGraph(reply,original) {
+    if(reply.nodes)return reply
+    if(reply.verdict!=='explanation')return null
+    try{
+      const proof=ProofReadingGraph.build(reply,original,lang)
+      if(!proof||proof.nodes.length<2)return null
+      C.order(proof.nodes)
+      if(reply.transcription&&photoResult)proof.recognized=photoResult
+      return proof
+    }catch{return null}
+  }
+  function answerLink(proof) {
+    return '<button type="button" class="pl-proof-link" data-act="viewAnswer">'+
+      icons('tree')+'<span>'+t(proof.reading?'readingGraph':'answerGraph')+'</span>'+icons('arrow')+'</button>'
+  }
+  function openAnswer(proof,original,part){
+    const result={...proof}
+    if(part)result.title=part.label+' · '+tr(proof.title)
+    stopAI()
+    dialog.close()
+    adopt(result,part?.request||(result.statement===original?'':original),'')
+    if(part){partsReturn={id:current.id,...part};panels()}
+    showSide('graph')
+  }
   function verdict(reply,reference) {
     const original=[given,reply.transcription,draft].filter(Boolean).join('\n')
     if(reply.verdict==='counterexample'&&reply.correction)
       return showRepair(reply,original)
+    const proof=answerGraph(reply,original)
+    if(proof&&!reference&&reply.message.length>=160)return openAnswer(proof,original)
     const heading={counterexample:'aiCounter',unresolved:'unresolved',explanation:'aiReading'}[reply.verdict]
     const content=reply.plain?readableMath(reply.message):math(reply.message)
     const comparison=reference?'<h3>'+t('ruleReference')+'</h3><p>'+math(reference.statement)+'</p>'+
       outline(reference.nodes)+'<h3>'+t('aiDraft')+'</h3>':''
     const recognized=reply.transcription?'<h3>'+t('photoTitle')+'</h3><p class="pl-copy">'+
       readableMath(reply.transcription)+'</p>'+editPhotoButton():''
-    modal(t(heading),recognized+comparison+'<div class="pl-copy">'+content+'</div>'+
+    modal(t(heading),recognized+comparison+(proof?answerLink(proof):'')+'<div class="pl-copy">'+content+'</div>'+
       (reply.verdict==='counterexample'?muted(t('aiCounterOnly')):'')+muted(t('aiCaution'))+
       (reply.verdict==='counterexample'?repairLink(reply):'')+btn('revise','revise','','wide'),'copy',async()=>{
         await copy([reply.transcription,reply.message].filter(Boolean).join('\n\n'))
         return false
       })
+    if(proof)dialog.querySelector('[data-act=viewAnswer]').onclick=e=>{
+      e.stopPropagation()
+      try{openAnswer(proof,original)}catch(err){error(err)}
+    }
     if(reply.verdict==='counterexample')bindRepair(reply,original)
   }
+  const reading=()=>current?.reading===true&&current.mode==='tree'
   const caution=()=>current?.source==='ai'?muted(t('aiCaution')):current?.source==='model'?muted(t('draftWarning')):''
   function stopAI() {
     if(aiJob){aiJob.abort();aiJob=null}
@@ -612,13 +646,22 @@
     if(!returning)partsReturn=null
     const job=aiJob=new AbortController()
     try{
-      const viewRepair=(review,section)=>{
-        const statement=[data.given,section.id+' '+section.question].filter(Boolean).join('\n')
-        const request=[data.given,data.problem].filter(Boolean).join('\n')
-        openRepair(review,statement,{request,label:section.id,reopen:()=>openParts(data,parts,true)})
+      const request=[data.given,data.problem].filter(Boolean).join('\n')
+      const statement=s=>{
+        const selected=s.id+' '+s.question
+        const context=[data.given,s.stem,selected].filter(Boolean).join('\n')
+        return context.length<=16000?context:selected
+      }
+      const part=s=>({request,label:s.id,reopen:()=>openParts(data,parts,true)})
+      const viewRepair=(review,s)=>openRepair(review,statement(s),part(s))
+      const viewAnswer=(proof,s)=>openAnswer(proof,statement(s),part(s))
+      const partGraph=(reply,s)=>{
+        const proof=answerGraph(reply,statement(s))
+        if(!proof)return null
+        return {...proof,statement:proof.statement||statement(s)}
       }
       return ProofPartView.open({...data},parts,job.signal,
-        {dialog,modal,t,esc,math,readableMath,copy,outline,muted,error,repairLink,viewRepair,returning})
+        {dialog,modal,t,esc,math,readableMath,copy,outline,muted,error,repairLink,viewRepair,partGraph,answerLink,viewAnswer,returning})
     }catch(e){stopAI();throw e}
   }
   async function readPracticePhoto(value){
@@ -664,8 +707,8 @@
       // Only use a built-in argument when it matches the entire claim.
       // A different hypothesis or a method restriction must go to the tutor.
       if(!assumptions&&!ProofSolver.restricted(prefs)){
-        const curvature=window.proveCurvature(value)
-        if(curvature)return adopt({...curvature,nodes:ProofSolver.checked(curvature.nodes),source:'rules'},value,'')
+        const knownGraph=window.proveSphereDegree?.(value)||window.proveCurvature(value)
+        if(knownGraph)return adopt({...knownGraph,nodes:ProofSolver.checked(knownGraph.nodes),source:'rules'},value,'')
         const known=window.proveManifold?.(value)||window.proveIntegral?.(value)
         if(known?.review)return showRepair(known.review,value)
         if(known?.counterexample&&known.correction)return showRepair(known,value)
@@ -673,7 +716,7 @@
       if(!online())return localProof(value,assumptions)
       const statement=interpretedClaim(value,assumptions)?.statement
       const data={problem:value,given:assumptions,preferences:parameters(prefs)}
-      const parts=window.ProofSections?.split(value)
+      const parts=window.ProofSections?.split(value,true)
       if(parts?.length>1&&window.ProofPartView){
         return openParts({...data,language:lang},parts)
       }
@@ -916,6 +959,12 @@
   }
 
   function readWhole() {
+    if(reading()){
+      const text=C.order(nodes()).map(n=>[tr(n.text),n.latex&&!tr(n.text).includes(n.latex)?'$$'+n.latex+'$$':'',
+        tr(n.detail)].filter(Boolean).join('\n')).join('\n\n')
+      return modal(t('readingAll'),muted(t('readingInfo'))+caution()+
+        '<div class="pl-copy pl-reading-full">'+readableMath(text)+'</div>','copy',async()=>{await copy(text);return false})
+    }
     if(current.repair&&current.mode==='tree'){
       const correction={...current.repair.correction,nodes:nodes()}
       return showRepair({...current.repair,correction},current.request,true)
@@ -946,6 +995,7 @@
     root.innerHTML=`<section class="pl-work">
       <div id="pl-tools" class="pl-tools"></div>
       <div id="pl-translation" role="status" hidden></div>
+      <div id="pl-reading" role="note" hidden></div>
       <div id="pl-desk" class="pl-desk">
         <aside id="pl-left"></aside>
         <div class="pl-handle" data-side="left"></div>
@@ -989,7 +1039,10 @@
   function update(fresh=false) {
     const v=graph()
     v.selected=active
-    const local=nodes().map(n=>({...n,title:tr(n.title),text:tr(n.text),status:n.status||(n.branch||n.pending?'pending':'')}))
+    const note=$('pl-reading')
+    note.hidden=!reading()
+    note.textContent=reading()?t('readingInfo'):''
+    const local=nodes().map(n=>({...n,reading:reading(),title:tr(n.title),text:tr(n.text),status:n.status||(n.branch||n.pending?'pending':'')}))
     canvas.render({nodes:local,lang,selected:active,...(fresh?{view:v.view||null}:{})})
     tools(); panels()
   }
@@ -1012,7 +1065,7 @@
     const readable=!guided&&nodes().some(m=>m.type==='conclusion')
     $('pl-mobile').innerHTML=btn('left','problem','left')+btn('graph','diagram','tree')+btn('right','details','right')+
       (guided?btn('tutorial','tutorial','tips'):'')+
-      (readable?btn('whole','fullProof','library'):'')
+      (readable?btn('whole',reading()?'readingAll':'fullProof','library'):'')
     const origin=v.draft?'attemptTitle':ex?'demo':current.source==='ai'?'aiDraft':current.source==='model'?'modelProof':current.source==='rules'?'autoProof':'custom'
     left.innerHTML=`<div class="pl-bar"><span class="pl-caption">${guided?'MathGuide':'ProofTree'} · ${t(origin)}</span>${btn('left','left','left','square quiet')}</div>
       ${current.recognized?'<b>'+t('photoTitle')+'</b>':''}
@@ -1023,7 +1076,7 @@
       ${partsReturn?.id===current.id?btn('returnParts','returnParts','back','wide'):''}
       ${guided?btn('tutorial','tutorial','tips','wide pl-practice-help'):''}
       ${guided&&current.tree?.draft?btn('attempt','openAttempt','edit','wide'):''}
-      ${readable?btn('whole','whole','library','wide'):''}
+      ${readable?btn('whole',reading()?'readingAll':'whole','library','wide'):''}
       <div class="pl-bar"><strong>${t('outline')} · ${nodes().length}</strong>${btn('prefs','prefs','prefs','square quiet')}</div>
       <div class="pl-steps">${C.order(nodes()).map((item,i)=>`<button data-act="focus" data-id="${item.id}" class="${active.includes(item.id)?'on':''}">
         <small>${String(i+1).padStart(2,'0')}</small><span>${math(item.title)}</span>${item.status==='issue'||item.branch?'!':item.pending?'○':''}
@@ -1060,14 +1113,14 @@
   function nodeDetails(n,ex) {
     const demo=window.ProofSolutions?.[current.example]
     return `<div class="pl-node">
-      <div class="pl-bar"><span class="pl-caption">${t(n.type)}</span>${btn('edit','edit','edit','quiet square')}</div>
+      <div class="pl-bar"><span class="pl-caption">${t(reading()?'readingStep':n.type)}</span>${btn('edit','edit','edit','quiet square')}</div>
       <h3>${math(n.title)}</h3>
       ${n.latex?`<div class="pl-equation">${symbol(n.latex)}</div>`:''}
       <p>${math(n.text)}</p>
       ${n.detail?`<div class="pl-reason"><b>${t('reason')}</b><p>${math(n.detail)}</p></div>`:''}
       ${n.status?`<p class="pl-flag">${t(n.status)} ${n.report?t(n.report):''}</p>`:''}
       ${n.pending?btn('done','done','check','wide'):''}
-      ${n.from.length?`<div class="pl-reason"><b>${t('dep')}</b>${n.from.map(id=>`<button data-act="focus" data-id="${id}" class="pl-link">${math(node(id).title)} ${icons('arrow')}</button>`).join('')}
+      ${n.from.length?`<div class="pl-reason"><b>${t(reading()?'readingPrev':'dep')}</b>${n.from.map(id=>`<button data-act="focus" data-id="${id}" class="pl-link">${math(node(id).title)} ${icons('arrow')}</button>`).join('')}
         ${btn('fold',n.collapsed?'expand':'fold','tree','quiet wide')}</div>`:''}
       ${current.mode==='guide'?`<select id="pl-branch" aria-label="${t('branch')}">${options(['','stuck','flaw','need','abandon'].map(k=>[k,t(k||'active')]),n.branch||'')}</select>`:''}
       ${current.mode==='tree'&&demo?.mistake&&n.type==='conclusion'?`<details><summary>${t('mistake')}</summary>${math(demo.mistake)}</details>`:''}
@@ -1182,6 +1235,8 @@
     return btn('review',online()?'aiReview':'manualReview','manual','wide')
   }
   function check(target) {
+    if(reading())return modal(t(target?'checkOne':'check'),muted(t('readingInfo'))+
+      (active.length===1?reviewButton():''))
     const report=C.audit(nodes(),target)
     change(list=>list.forEach(n=>{
       if(report.has(n.id)) {
@@ -1357,7 +1412,7 @@
     const button=dialog.querySelector('[data-act=png]')
     if(!button||button.disabled)return
     const expand=$('pl-expand-png')?.checked
-    const snapshot=nodes().map(n=>({...n,title:tr(n.title),text:tr(n.text),collapsed:expand?false:n.collapsed}))
+    const snapshot=nodes().map(n=>({...n,reading:reading(),title:tr(n.title),text:tr(n.text),collapsed:expand?false:n.collapsed}))
     button.disabled=true
     button.querySelector('span').textContent=t('pngBusy')
     $('pl-error').textContent=''
@@ -1373,7 +1428,7 @@
   }
   function exporting(type) {
     const {title,problem,mode,subject,example,prefs}=current
-    const data={title,problem,mode,subject,example,prefs,source:current.source,proofLanguage:current.proofLanguage,nodes:nodes()}
+    const data={title,problem,mode,subject,example,prefs,source:current.source,proofLanguage:current.proofLanguage,reading:reading()||undefined,nodes:nodes()}
     if(type==='json'){
       data.nodes=data.nodes.map(n=>n.notes?{...n,notes:n.notes.map(shownNote)}:n)
       return download(JSON.stringify(data,null,2),'.json','application/json')
@@ -1563,7 +1618,7 @@
       if(automatic)autoTranslate.set(p,translation.key(p))
       stopTranslation()
       update()
-      if(dialog.open&&dialog.querySelector('.pl-list,.pl-repair'))readWhole()
+      if(dialog.open&&dialog.querySelector('.pl-list,.pl-repair,.pl-reading-full'))readWhole()
       save()
     }catch(err){
       if(!active())return
@@ -1591,7 +1646,7 @@
   // a browser DB record, photos, private Q&A, hidden solutions or another draft.
   function cloudCopy(p){
     const {title,problem,subject,example,source,mode}=p
-    const data=C.read(JSON.stringify({title,problem,mode,subject,example,source,proofLanguage:p.proofLanguage,
+    const data=C.read(JSON.stringify({title,problem,mode,subject,example,source,proofLanguage:p.proofLanguage,reading:p.reading,
       nodes:p[mode].nodes.map(({notes,hintHistory,...n})=>n)}))
     return {id:p.id,title:tr(p.title).slice(0,240),updated:p.updated,data}
   }
@@ -1612,6 +1667,10 @@
   const match=location.hash.match(/^#project\/([\w-]+)$/)
   if(match&&projects.has(match[1])) openProject(projects.get(match[1]))
   else if(location.hash==='#library') library()
+  else if(location.hash==='#sphere-degree'&&window.proveSphereDegree?.example){
+    const proof=window.proveSphereDegree.example()
+    adopt({...proof,nodes:ProofSolver.checked(proof.nodes),source:'rules'},'','')
+  }
   else home()
   checkService()
   window.addEventListener('online',checkService)

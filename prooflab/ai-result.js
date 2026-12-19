@@ -131,19 +131,43 @@
     const nodes = window.ProofSolver.checked(answer.steps.map(node))
     return {source:'ai', title, subject, nodes}
   }
-  // A readable answer and a valid dependency graph are different things.
-  // This path never creates nodes, guesses edges, or feeds unverified TeX
-  // into exports. The view escapes any text that fails the formula checks.
+  // Rendering problems do not invalidate explicit premises. Keep a
+  // formula that cannot be verified as literal text, never as TeX.
+  function recoverGraph(answer){
+    const literal=s=>s.replace(/\$/g,'＄').replace(/\\(?=[()[\]])/g,'＼')
+    function safe(value,max,optional=false){
+      const s=field(value,max,optional)
+      const text=C.parts(s).map((p,i)=>i%2&&readableFormula(p)?p:literal(p)).join('')
+      return prose(text,max,optional)
+    }
+    check(answer.steps.length>=2)
+    const nodes=window.ProofSolver.checked(answer.steps.map(step=>{
+      check(step&&Array.isArray(step.from)&&step.from.length<limit)
+      let latex='',text=safe(step.text,16000,true)
+      try{latex=equation(step.latex)}
+      catch{
+        const raw=literal(field(step.latex,4000))
+        if(!text.includes(raw))text=[text,raw].filter(Boolean).join('\n')
+      }
+      return C.cleanNode({id:id(step.id),type:field(step.type,24).toLowerCase(),
+        from:step.from.map(id),title:safe(step.title,1000),
+        text:text||latex&&'$$'+latex+'$$',latex,detail:safe(step.detail,16000,true)})
+    }))
+    return {source:'ai',title:safe(answer.title,1000,true)||nodes.at(-1).title,
+      subject:safe(answer.subject,500,true),nodes}
+  }
+  // Missing, cyclic or inconsistent edges must never be guessed.
   function forReading(answer) {
     const verdict=field(answer?.verdict,24).toLowerCase()
     let message
     if (verdict==='proof') {
       check(Array.isArray(answer.steps) && answer.steps.length>0 && answer.steps.length<=limit)
+      try{return recoverGraph(answer)}catch{ /* Keep a readable transcript below. */ }
       message=answer.steps.map((step,i)=>{
-        const title=field(step?.title,200,true)
-        const text=field(step?.text,4000,true)
-        const latex=field(step?.latex,2010,true)
-        const detail=field(step?.detail,4000,true)
+        const title=field(step?.title,1000,true)
+        const text=field(step?.text,16000,true)
+        const latex=field(step?.latex,4000,true)
+        const detail=field(step?.detail,16000,true)
         check(text || latex || detail)
         const equation=latex && !text.includes(latex) ? (latex.startsWith('$')?latex:'$$'+latex+'$$') : ''
         return [String(i+1)+'. '+title,text,equation,detail].filter(Boolean).join('\n')
@@ -158,7 +182,7 @@
     return {verdict:verdict==='proof'?'explanation':verdict,message,plain}
   }
   // In reading-only views, one bad formula should not hide the other ones.
-  // Never route these fragments to an export or a proof graph.
+  // A null result must stay literal text in any later export.
   function readableFormula(raw){
     try{return formula(C.mathSource(raw))}catch{return null}
   }

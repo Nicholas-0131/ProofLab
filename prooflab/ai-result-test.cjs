@@ -77,6 +77,18 @@ for(const proof of [null,'',42,'a'.repeat(16001)])
 const badRepair={...repair,correction:{...repair.correction,proof:'$\\input{file}$'}}
 assert.throws(()=>parse(badRepair))
 assert(forReading(badRepair).plain)
+const recovered=forReading({verdict:'proof',steps:[given,
+  {...end,title:'A'.repeat(210),text:'$x$ and $\\unknown{z}$',latex:'\\input{file}',detail:'x'.repeat(4100)}]})
+assert.deepEqual(recovered.nodes[1].from,['1'])
+assert.equal(recovered.nodes[1].latex,'')
+assert.equal(recovered.nodes[1].detail.length,4100)
+assert.equal(recovered.title,recovered.nodes[1].title)
+const safeTex=tex({...recovered,problem:'x'},'en',false,true)
+assert(!safeTex.includes('\\input')&&!safeTex.includes('\\unknown'))
+assert(safeTex.includes('\\(x\\)')&&safeTex.includes('unknown'))
+for(const from of [[2],[],['no'],[1,1]]){
+  assert.equal(forReading({...answer,steps:[given,{...end,from}]}).verdict,'explanation')
+}
 const readable=forReading({verdict:'proof',steps:[{title:'A',text:'$x$ is real.'},{text:'This conclusion remains readable.',from:['bad']}]})
 assert.equal(readable.verdict,'explanation')
 assert(readable.message.includes('conclusion remains readable.'))
