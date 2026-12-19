@@ -252,3 +252,40 @@ assert(solver.local('证明 A∪B⊆A').counterexample)
 assert.equal(solver.local('证明 A∩B∪C=A'),null)
 assert.throws(()=>solver.checked([step('a','hypothesis'),step('b','conclusion')]))
 console.log('Direct proofs and counterexamples passed, including '+solver.samples.length*3+' localized samples.')
+
+// Partial proof translations are durable, atomic and independent of layout.
+{
+require('./translate.js')
+const translate=window.ProofTranslation
+const project={id:'t',title:'実数乗の計算',proofLanguage:'ja',problem:'$x=1$',source:'ai',mode:'tree',
+  tree:{nodes:[{id:'p',type:'definition',from:[],title:'定義',text:'$x=1$ である。',notes:[{q:'private',a:'secret'}]},
+    {id:'q',type:'conclusion',from:['p'],title:'結論',text:'よって $x+1=2$ かつ $x<2$。',latex:'x+1=2'}]}}
+const p1=translate.plan(project,'zh')
+assert(!JSON.stringify(p1.batches).match(/secret|private|x\+1|x=1/))
+assert.equal(p1.batches.length,1)
+const zh=['实数次幂的计算','定义','[[M0]]。','结论','因此 [[M0]] 且 [[M1]]。']
+const snapshot=JSON.stringify(project)
+assert.throws(()=>p1.apply([...zh.slice(0,4),'[[M1]] 且 [[M0]]。']))
+assert.equal(JSON.stringify(project),snapshot)
+p1.apply(zh)
+assert.equal(translate.plan(project,'zh').batches.length,0)
+assert.equal(translate.plan(project,'ja').batches.length,0)
+const savedTranslation=core.read(JSON.stringify({...project,nodes:project.tree.nodes}))
+assert.match(core.tex(savedTranslation,'zh',false,true),/因此/)
+assert.match(core.tex(savedTranslation,'ja',false,true),/よって/)
+assert.equal(savedTranslation.nodes[0].text[0],'$x=1$。')
+assert.throws(()=>core.cleanNode({...project.tree.nodes[0],title:[null,null,null]}))
+const outdated=translate.plan(project,'en')
+project.tree.nodes[1].text='編集した。'
+assert.throws(()=>outdated.apply(zh))
+const long='長い説明の続きです。'.repeat(380)+'$x=1$ である。'
+project.tree.nodes[1].text=long.repeat(3)
+const bigPlan=translate.plan(project,'en')
+assert(bigPlan.batches.length>1)
+for(const lines of bigPlan.batches){
+  assert(lines.length<=100&&lines.join('').length<=7000&&lines.every(s=>s.length<=4000))
+}
+bigPlan.apply(bigPlan.batches.flat())
+assert.equal(project.tree.nodes[1].text[1],long.repeat(3))
+console.log('Translation batching, masking, import, TeX and atomic updates passed.')
+}

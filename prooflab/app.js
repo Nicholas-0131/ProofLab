@@ -4,7 +4,7 @@
   const root=document.getElementById('prooflab'), dialog=document.getElementById('pl-dialog')
   const $=id=>document.getElementById(id)
   const languages=['zh','en','ja']
-  const tr=s=>Array.isArray(s)?s[languages.indexOf(lang)]:(s||'')
+  const tr=s=>C.localized(s,lang,current?.proofLanguage)
   const t=k=>ProofWords[k]?tr(ProofWords[k].split('|')):k||''
   const esc=v=>String(v??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]))
   const txt=s=>esc(tr(s))
@@ -239,6 +239,7 @@
     try {history.replaceState(null,'',url)}catch{}
   }
   function reset(page) {
+    stopTranslation()
     picker?.dispose()
     picker=null;photo='';preparing=false;photoResult=null
     canvas?.destroy(); canvas=null
@@ -251,6 +252,7 @@
     C.order(nodes)
     const p={id:C.id(),example,title,problem,subject,mode,source,created:Date.now(),prefs:{...customPrefs},
       [mode]:{nodes:C.clone(nodes),selected:data.selected||[],read:false}}
+    if(languages.includes(data.proofLanguage))p.proofLanguage=data.proofLanguage
     if(data.request)p.request=data.request
     if(data.repair)p.repair=data.repair
     if(data.recognized)p.recognized=data.recognized
@@ -268,6 +270,7 @@
     else if(switching)save(p,'view')
     locationOf('project/'+p.id); workspace()
     if(p.mode==='guide')offerTutorial()
+    else translateProof('open')
   }
   let shownTutorial=false
   const tourKey='prooflab.practice-tour.v1'
@@ -318,15 +321,20 @@
       !/[A-Za-z]{4,}\s/.test(s.replace(/\\[a-z]+/gi,''))&&!s.includes('\\(')&&!s.includes('\\[')?'$'+s+'$':s
   }
   function adopt(result,problem,assumptions) {
+    function generated(data){
+      if(data.source==='ai')data.proofLanguage=lang
+      newProject(data)
+      if(translatedProof(current)&&data.source==='ai')autoTranslate.set(current,translation.key(current))
+    }
     if(result.statement) {
-      newProject({...result,problem:result.statement,request:[assumptions,problem].filter(Boolean).join('\n'),mode:'tree'})
+      generated({...result,problem:result.statement,request:[assumptions,problem].filter(Boolean).join('\n'),mode:'tree'})
       draft='';given=''
       return
     }
     const title=result.title||problem.slice(0,64)
     const titleWithContext=result.source==='rules'&&/[<>=≥≤]/.test(problem)?problem.slice(0,64):title
     const statement=[assumptions,problem].filter(Boolean).map(problemText).join('\n')
-    newProject({...result,title:titleWithContext,problem:statement,mode:'tree'})
+    generated({...result,title:titleWithContext,problem:statement,mode:'tree'})
     draft='';given=''
   }
   function parameters(values) {
@@ -879,9 +887,10 @@
   function rename(p) {
     modal(t('rename'),field('name',input('name',tr(p.title),'autofocus required'))+field('subject',input('subject',tr(p.subject))),'save',d=>{
       if(!d.name.trim()) throw Error('invalid')
-      p.title=d.name.trim()
-      if(tr(p.subject)!==d.subject) p.subject=d.subject
-      save(p); if(current) update(); else library()
+      if(tr(p.title)!==d.name.trim())p.title=editedText(p,d.name.trim())
+      if(tr(p.subject)!==d.subject)p.subject=editedText(p,d.subject)
+      save(p)
+      if(current){update();translateProof('open')}else library()
     })
   }
   function importJSON() {
@@ -936,6 +945,7 @@
     canvas?.destroy()
     root.innerHTML=`<section class="pl-work">
       <div id="pl-tools" class="pl-tools"></div>
+      <div id="pl-translation" role="status" hidden></div>
       <div id="pl-desk" class="pl-desk">
         <aside id="pl-left"></aside>
         <div class="pl-handle" data-side="left"></div>
@@ -1092,22 +1102,26 @@
   function change(editFn,sel=active) {
     const v=graph(), revised=C.clone(v.nodes)
     try {editFn(revised); C.order(revised)} catch(err) {error(err);return false}
+    const previousText=translatedProof(current)?translation.key(current):null
     historyBack.push({nodes:v.nodes,selected:active})
     if(historyBack.length>60) historyBack.shift()
     historyNext=[]
     v.nodes=revised; v.read=false
     active=sel.filter(id=>node(id))
     update();save()
+    if(previousText!==null&&previousText!==translation.key(current))translateProof('open')
     return true
   }
   function undo(redo=false) {
     const from=redo?historyNext:historyBack, to=redo?historyBack:historyNext
     if(!from.length) return
+    const previousText=translatedProof(current)?translation.key(current):null
     to.push({nodes:nodes(),selected:active})
     const previous=from.pop()
     graph().nodes=previous.nodes
     active=previous.selected
     update(); save()
+    if(previousText!==null&&previousText!==translation.key(current))translateProof('open')
   }
   function link(ids,b) {
     if(!node(b)||ids.every(id=>node(b).from.includes(id))) return
@@ -1133,6 +1147,9 @@
         for(const key of ['text','title','detail']) data[key]=n[key]&&tr(n[key])===d[key]?n[key]:d[key].trim()
         data.title||=t(data.type)
         data.text||='$'+data.latex+'$'
+        if(translatedProof(current))for(const k of ['title','text','detail']){
+          if(data[k]!==n[k])data[k]=editedText(current,data[k])
+        }
         const ok=change(list=>{
           if(!original) list.push(data)
           else Object.assign(list.find(m=>m.id===n.id),data)
@@ -1356,7 +1373,7 @@
   }
   function exporting(type) {
     const {title,problem,mode,subject,example,prefs}=current
-    const data={title,problem,mode,subject,example,prefs,source:current.source,nodes:nodes()}
+    const data={title,problem,mode,subject,example,prefs,source:current.source,proofLanguage:current.proofLanguage,nodes:nodes()}
     if(type==='json'){
       data.nodes=data.nodes.map(n=>n.notes?{...n,notes:n.notes.map(shownNote)}:n)
       return download(JSON.stringify(data,null,2),'.json','application/json')
@@ -1372,6 +1389,8 @@
   async function act(key,id) {
     const p=id?projects.get(id):current
     switch(key) {
+      case 'translate':return translateProof('confirm')
+      case 'stopTranslation':return translateProof('open')
       case 'home': return home()
       case 'library': return library()
       case 'libraryFilter':favoritesOnly=id==='favorites';return showLibrary()
@@ -1486,9 +1505,85 @@
       if(k==='escape'){active=[];update()}
     }
   })
+  const translation=window.ProofTranslation
+  let autoTranslate=new WeakMap()
+  let translating=null
+  function stopTranslation(){
+    translating?.abort()
+    translating=null
+    const bar=$('pl-translation')
+    if(bar)bar.hidden=true
+  }
+  window.addEventListener('pagehide',stopTranslation)
+  function translatedProof(p){
+    return translation&&p?.mode==='tree'&&!p.tree.draft&&['ai','model'].includes(p.source)
+  }
+  function showTranslation(text,action,label){
+    const bar=$('pl-translation')
+    if(!bar)return
+    bar.hidden=false
+    bar.innerHTML='<span>'+esc(text)+'</span>'+(action?
+      '<button class="pl-btn quiet" data-act="'+action+'">'+esc(label)+'</button>':'')
+  }
+  function offerTranslation(plan,message=''){
+    const hint=tr(['可将这份证明的文字发给模型翻译。','Send the text of this proof for translation.','この証明の文章をモデルに送信して翻訳できます。'])
+    const count=plan.batches.length
+    showTranslation(message||hint,'translate',tr(['翻译 · '+count+' 次','Translate · '+count+(count===1?' call':' calls'),'翻訳 · '+count+'回']))
+  }
+  async function translateProof(trigger){
+    stopTranslation()
+    const p=current,target=lang
+    if(!translatedProof(p))return
+    let plan
+    try{plan=translation.plan(p,target)}
+    catch{return showTranslation(tr(['无法翻译这份证明。已保留原文。','Could not translate this proof. The original is intact.','翻訳できませんでした。原文を保持しています。']))}
+    const count=plan.batches.length
+    if(!count)return
+    const automatic=autoTranslate.get(p)===plan.before
+    // A page load, imported document or an edit must never silently send
+    // stored proof text to a model. Only the current, unedited answer can
+    // translate immediately on an explicit change of language.
+    if(trigger==='open'||trigger!=='confirm'&&(!automatic||count>1))return offerTranslation(plan)
+    const job=translating=new AbortController()
+    const active=()=>translating===job&&!job.signal.aborted&&p===current&&lang===target&&p.mode==='tree'
+    const results=[]
+    try{
+      if(!online())await checkService()
+      if(!active())return
+      if(!online())throw Error('aiNetwork')
+      for(const [i,lines] of plan.batches.entries()){
+        if(!active())return
+        showTranslation(tr(['正在翻译证明，保留公式和推导顺序','Translating the proof with formulas and steps intact','数式と手順を保ったまま証明を翻訳中'])+
+          ' · '+(i+1)+' / '+count,'stopTranslation',t('cancel'))
+        const reply=await ProofAI.submit('assist',{task:'translate',language:target,lines},job.signal)
+        if(!active())return
+        results.push(...reply.translations)
+      }
+      plan.apply(results)
+      if(automatic)autoTranslate.set(p,translation.key(p))
+      stopTranslation()
+      update()
+      if(dialog.open&&dialog.querySelector('.pl-list,.pl-repair'))readWhole()
+      save()
+    }catch(err){
+      if(!active())return
+      const cause=err.message==='aiNetwork'?tr(['翻译需要联网，已保留原文。','Connect to translate. The original is intact.','翻訳には接続が必要です。原文を保持しています。']):
+        ['aiDaily','aiQuota','aiBusy','aiDeclined','aiNotice','aiTimeout'].includes(err.message)?t(err.message):''
+      offerTranslation(plan,cause||tr(['译文未通过检查，已保留原文。','Could not verify the translation. The original is intact.','翻訳を確認できなかったため、原文を保持しています。']))
+    }finally{
+      if(translating===job)translating=null
+    }
+  }
+  function editedText(p,text){
+    return text&&translatedProof(p)?translation.tuple(text,lang):text
+  }
   document.addEventListener('site:language',e=>{
+    if(lang===e.detail)return
     lang=e.detail
-    if(pane==='work')update()
+    if(pane==='work'){
+      update()
+      translateProof('switch')
+    }
     else if(pane==='library')library()
     else home()
   })
@@ -1496,14 +1591,18 @@
   // a browser DB record, photos, private Q&A, hidden solutions or another draft.
   function cloudCopy(p){
     const {title,problem,subject,example,source,mode}=p
-    const data=C.read(JSON.stringify({title,problem,mode,subject,example,source,
+    const data=C.read(JSON.stringify({title,problem,mode,subject,example,source,proofLanguage:p.proofLanguage,
       nodes:p[mode].nodes.map(({notes,hintHistory,...n})=>n)}))
     return {id:p.id,title:tr(p.title).slice(0,240),updated:p.updated,data}
   }
   window.ProofAccount?.init({lang,math,api:ProofAI.accountApi,shared,setShared,clearPrivate,
     projects:()=>byDate().map(cloudCopy),
     open:data=>newProject(C.read(JSON.stringify(data)))})
-  document.addEventListener('prooflab:account',checkService)
+  document.addEventListener('prooflab:account',()=>{
+    autoTranslate=new WeakMap()
+    if(translating)translateProof('open')
+    checkService()
+  })
   try {
     if(!shared()){
       const stored=await store('getAll')

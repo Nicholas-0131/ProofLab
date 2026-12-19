@@ -370,3 +370,13 @@ dialog.pl:has(.pl-repair) {width:min(670px,95vw)}
 }
 
 .pl-entry,.pl button.pl-example,dialog.pl,.pl-project {border-radius:4px}
+
+/* Also visible on phones where both side panels can be hidden. */
+#pl-translation:not([hidden]) {
+  display:flex; flex:none; align-items:center; justify-content:center;
+  gap:8px; padding:4px 14px; background:var(--wash); border-bottom:1px solid var(--line);
+  color:var(--inkblue); font-size:13px; line-height:1.45;
+}
+#pl-translation span {min-width:0; overflow-wrap:anywhere}
+#pl-translation button.pl-btn {flex:none; color:var(--inkblue); font-size:13px; text-decoration:underline; text-underline-offset:3px}
+@media(max-width:480px){#pl-translation:not([hidden]) {font-size:12px; padding:5px 9px; gap:3px}}

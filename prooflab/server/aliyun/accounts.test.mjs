@@ -474,6 +474,36 @@ const assistQuestion={...classroomQuestion,task:'ask',question:'何时取等？'
 const guestLimits={used:0,limit:5,photos:0,photoLimit:2}
 const memberLimits={used:0,limit:50,photos:0,photoLimit:null}
 
+test('translation consumes the ordinary quota without a review entry or guest receipt',async t=>{
+  const f=fixture(t),teacher=await f.login(admin)
+  const inputs=[]
+  const options={handler:{fetchImpl:async(url,init)=>{
+    inputs.push(JSON.parse(init.body))
+    return Response.json({choices:[{message:{content:'{"s0":"Because [[M0]], we get [[M1]]."}'}}]})
+  }}}
+  const ask={task:'translate',language:'en',lines:['[[M0]] なので、[[M1]] が成り立つ。']}
+  const body={...ask,reviewNotice:'classroom-1'}
+  denied(await f.call('assist',ask,'',options),400,'aiNotice')
+  denied(await f.call('assist',{...body,temporary:'forged'},'',options),400,'aiInput')
+  denied(await f.call('assist',{...body,lines:['[[M2]]']},'',options),400,'aiInput')
+  assert.equal(inputs.length,0)
+  const answer={translations:['Because [[M0]], we get [[M1]].']}
+  assert.deepEqual(ok(await teacher('assist',body,options)),answer)
+  assert.deepEqual(ok(await teacher('me',{details:true})).limits,{...memberLimits,used:1})
+  for(let i=0;i<5;i++){
+    const result=await f.call('assist',body,'',options)
+    assert.deepEqual(ok(result),answer)
+    assert.equal(result.cookie,undefined)
+  }
+  f.now+=minute+1
+  denied(await f.call('assist',body,'',options),429,'aiDaily')
+  assert.equal(inputs.length,6)
+  assert.deepEqual(ok(await f.call('me',{details:true})).limits,{...guestLimits,used:5})
+  assert.deepEqual(ok(await teacher('reviews')),{reviews:[]})
+  assert.ok([...f.objects.keys()].every(path=>!path.includes('/review/')))
+  assert.ok(!f.objects.get(log).toString().includes(ask.lines[0]))
+})
+
 test('classroom disclosure precedes both paid endpoints, guest receipts, quota, and review writes',async t=>{
   const f=fixture(t)
   assert.equal(ok(await f.call('status')).classroom,true)

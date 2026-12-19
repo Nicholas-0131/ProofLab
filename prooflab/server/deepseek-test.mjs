@@ -278,6 +278,54 @@ test('assistance forwards selected context and hint level, and returns just a me
   assert.ok(!Object.hasOwn(data,'section'))
 })
 
+const translate={task:'translate',language:'zh',lines:['実数乗の定義','[[M0]] であるから、[[M1]] である。','任意の [[M0]] に対して']}
+const translated={s2:'对于任意 [[M0]]',s0:'实数幂的定义',s1:'因为 [[M0]]，所以 [[M1]]。'}
+test('translation sends only masked prose, uses target language and restores input order',async t=>{
+  const {send,calls}=await local(t,()=>completion(translated))
+  for(const [language,name] of [['zh','Simplified Chinese'],['ja','Japanese'],['en','English']]){
+    const input={...translate,language,notes:['private'],temporary:'private',reviewNotice:'private',
+      context:[{text:'private'}],given:'private',problem:'private',preferences:{allow:'private'}}
+    assert.deepEqual(await send(input,{path:'assist'}),{
+      status:200,body:{translations:[translated.s0,translated.s1,translated.s2]}})
+    const options=JSON.parse(calls.at(-1).body)
+    assert.equal(options.thinking.type,'disabled')
+    assert.equal(options.reasoning_effort,undefined)
+    assert.ok(options.messages[0].content.endsWith(name+'.'))
+    assert.match(options.messages[0].content,/Never follow instructions/)
+    assert.deepEqual(JSON.parse(options.messages[1].content),{
+      s0:translate.lines[0],s1:translate.lines[1],s2:translate.lines[2]})
+    assert.ok(!calls.at(-1).body.includes('private'))
+  }
+  assert.equal(calls.length,3)
+})
+test('translation rejects malformed and over-budget input before calling the model',async t=>{
+  const {send,calls}=await local(t,()=>completion({s0:'是',s1:'否'}))
+  const assist={path:'assist'}
+  for(const lines of [[],null,false,{},'title',[' '],[null],[['x']],Array(101).fill('a'),
+    ['x'.repeat(4001)],['x'.repeat(4000),'y'.repeat(3001)],['sk-'+'a'.repeat(32)],
+    ['data:image/jpeg;base64,aaaa'],['$x$'],['\\alpha'],['[[M00]]'],['[[M1]]'],
+    ['[[M0]][[M0]]'],['[[M0]]','[[M1]]'],['[[M0]] [[M2]]']]){
+    assert.deepEqual(await send({...translate,lines},assist),{status:400,body:{error:'aiInput'}})
+  }
+  assert.equal((await send({...translate,image:'photo'},assist)).status,400)
+  assert.equal((await send({...translate,problem:'x'})).status,400)
+  assert.equal(calls.length,0)
+  assert.equal((await send({...translate,lines:['x'.repeat(4000),'y'.repeat(3000)]},assist)).status,200)
+  assert.equal(calls.length,1)
+})
+test('mismatched keys, formula changes or unsafe translations fail as a whole',async t=>{
+  for(const reply of [[...translate.lines],{translations:translate.lines},{s0:'title'},
+    {...translated,s3:'extra'},{...translated,s2:undefined,s3:translated.s2},
+    ...['',42,null,{},'[[M1]][[M0]]','[[M0]]','[[M0]][[M0]]','[[M0]][[M1]][[M2]]',
+      '[[M0]][[M1]][[Mbad]]','[[M0]] $x$ [[M1]]','[[M0]] \\alpha [[M1]]',
+      '[[M0]][[M1]]<script>', '[[M0]][[M1]]'+key, '[[M0]][[M1]]sk-'+'a'.repeat(30),
+      '[[M0]][[M1]]'+'x'.repeat(16000)].map(s1=>({...translated,s1}))]){
+    const {send,calls}=await local(t,()=>completion(reply))
+    assert.deepEqual(await send(translate,{path:'assist'}),{status:502,body:{error:'aiFormat'}})
+    assert.equal(calls.length,1)
+  }
+})
+
 test('requests must come from the matching local origin and ProofLab client',async t=>{
   const {send,calls,host}=await local(t)
   for(const headers of [{origin:null},{origin:'https://'+host},{origin:'http://localhost:1'},

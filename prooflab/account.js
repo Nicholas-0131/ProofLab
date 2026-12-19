@@ -5,13 +5,14 @@
   const words={
     today:'今日 AI 用量|Your AI usage today|本日の AI 利用',
     images:'其中图片|Images included|うち画像',
-    reset:'北京时间 0 点重置。小问、复核和重试分别计次，全站共用 100 次。|Resets at Beijing midnight. Subquestions, checks and retries count separately toward 100 site-wide calls.|北京時間0時にリセット。小問、再検証、再試行は個別に数え、全体で100回です。',
+    reset:'北京时间 0 点重置。小问、复核、翻译和重试分别计次，全站共用 100 次。|Resets at Beijing midnight. Subquestions, checks, translations and retries count separately toward 100 site-wide calls.|北京時間0時にリセット。小問、再検証、翻訳、再試行は個別に数え、全体で100回です。',
     guestLimit:'访客共用同一公网 IP 的额度。登录后每天 50 次。|Guests on the same public IP share a limit. Sign in for 50 calls a day.|ゲスト枠は同じグローバルIPで共有します。ログインすると1日50回です。',
     all:'全部|All|すべて',
     favorites:'收藏夹|Favorites|お気に入り',
     star:'收藏云端副本|Star cloud copy|クラウドのコピーをお気に入りに追加',
     unstar:'取消云端收藏|Unstar cloud copy|クラウドのお気に入りから削除',
     emptyStar:'点副本旁的星标，把常看的证明放在这里。|Use the star beside a copy to keep it here.|コピーの星印を押して、よく見る証明をここに保存できます。',
+    translation:'在证明图切换语言时，未缓存的译文需要把证明文字发给模型，每批计 1 次。翻译不进入审阅记录。|Switching proof languages sends uncached proof text to the model. Each batch costs one call. Translations stay out of classroom review.|証明図の言語を切り替えるとき、未翻訳の文章はモデルに送信され、1回の送信につき1回分を使用します。翻訳は確認記録に残りません。',
     noticeTitle:'提交在线解题前|Before you submit|送信する前に',
     notice:'题目会发给模型处理。为核对答案，管理员可按编号查看最近三个北京时间自然日的在线题目、追问、图片识别文字和模型回答，并给你写修正意见。|Questions are sent to the model. For quality review, the administrator can see online questions, follow-ups, image transcriptions and answers under a code for three Beijing calendar days, and send you corrections.|問題はモデルに送信されます。管理者は確認と訂正のため、北京時間の直近3日分のオンラインの問題、質問、画像の認識結果と回答を識別番号ごとに閲覧できます。',
     imagesPrivacy:'审阅记录加密存放在香港，不含原图、邮箱或 IP 字段。请先遮盖姓名、学号等个人信息。未提交的草稿、收藏和私有云库不供审阅。|Reviews are encrypted in Hong Kong. They omit the original photo, email and IP fields. Cover names and student IDs. Unsent drafts, favorites and private copies stay out of review.|審査記録は香港で暗号化して保存します。原画像、メールアドレス欄、IP欄は含みません。氏名や学籍番号を隠してください。未送信の下書き、お気に入り、非公開のコピーは対象外です。',
@@ -20,7 +21,7 @@
     scope:'本页本次使用期间有效，刷新后重新询问。|Applies until this page reloads.|このページを再読み込みするまで有効です。',
     subject:'我的审阅编号|My review ID|自分の確認番号',
     reviews:'题目审阅|Review submissions|提出内容の確認',
-    reviewIntro:'最近三个北京时间自然日的在线请求。每次模型调用单独显示，图片仅保留识别文字。|Online calls from the last three Beijing calendar days. Each model call is separate. Only image transcripts are kept.|北京時間の直近3日分です。モデルの呼び出しごとに表示し、画像は認識した文字だけを保存します。',
+    reviewIntro:'最近三个北京时间自然日的在线请求。解题和追问分别显示，翻译除外，图片仅保留识别文字。|Online calls from the last three Beijing calendar days. Solutions and follow-ups are separate. Translations are excluded. Only image transcripts are kept.|北京時間の直近3日分です。翻訳を除き、解答や追加質問ごとに表示し、画像は認識した文字だけを保存します。',
     corrections:'我的修正意见|My corrections|自分への訂正',
     sameBrowser:'访客请在提交时的浏览器查看。公用设备刷新后无法找回。|Guests must use the original browser. On a shared device, reloading ends access.|ゲストは送信時と同じブラウザでご確認ください。共用端末では再読み込み後は閲覧できません。',
     none:'最近三天暂无修正意见。|No corrections in the last three days.|直近3日間の訂正はありません。',
@@ -156,7 +157,7 @@
       d.className='pl'
       d.setAttribute('aria-labelledby','pl-consent-title')
       d.innerHTML='<h2 id="pl-consent-title">'+t('noticeTitle')+'</h2><p>'+t('notice')+'</p><p>'+t('imagesPrivacy')+
-        '</p>'+hint('scope')+'<div class="pa-actions">'+btn('decline','quiet')+btn('agree','primary')+'</div>'
+        '</p>'+hint('translation')+hint('scope')+'<div class="pa-actions">'+btn('decline','quiet')+btn('agree','primary')+'</div>'
       document.body.append(d)
       accepted=await new Promise(resolve=>{
         const stop=()=>{if(d.open)d.close()}

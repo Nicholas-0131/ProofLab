@@ -78,8 +78,8 @@
   function cleanText(v,required=false) {
     if(v==null && !required) return ''
     const values = Array.isArray(v) ? v : [v]
-    requireField((!Array.isArray(v) || values.length===3) && values.every(s=>typeof s==='string' &&
-      s.length<=16000 && (!required || s.trim())))
+    requireField((!Array.isArray(v) || values.length===3) && values.some(s=>typeof s==='string') &&
+      values.every(s=>s===null || typeof s==='string' && s.length<=16000 && (!required || s.trim())))
     return v
   }
   function cleanNode(n) {
@@ -116,6 +116,7 @@
       if(typeof data.prefs?.[key]==='string') prefs[key]=data.prefs[key].slice(0,2000)
     }
     return {title:cleanText(data.title||problem,true),problem,subject:cleanText(data.subject),nodes,prefs,
+      ...(['zh','en','ja'].includes(data.proofLanguage)?{proofLanguage:data.proofLanguage}:{}),
       mode:data.mode==='guide'?'guide':'tree',example:isID(data.example)?data.example:'',
       source:data.source==='deepseek'?'ai':['rules','model','ai'].includes(data.source)?data.source:''}
   }
@@ -123,9 +124,13 @@
   // Only a fixed set of math delimiters is recognized. User prose is TeX-escaped.
   const parts = text=>text.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/g)
   const mathSource = raw=>raw.startsWith('$$')?raw.slice(2,-2):raw.startsWith('$')?raw.slice(1,-1):raw.slice(2,-2)
+  function localized(value,lang,original){
+    if(!Array.isArray(value))return value||''
+    const langs=['zh','en','ja']
+    return value[langs.indexOf(lang)]??value[langs.indexOf(original)]??value.find(s=>s!=null)??''
+  }
   function tex(project,lang,full,details) {
-    const index=['zh','en','ja'].indexOf(lang)
-    const tr = s=>Array.isArray(s)?s[index]:s||''
+    const tr=s=>localized(s,lang,project.proofLanguage)
     const names=tr([['定理','证明','引理','证明缺口'],['Theorem','Proof','Lemma','Proof gap'],['定理','証明','補題','未証明']])
     const prose=s=>s.replace(/[\\%#&{}^_~$]/g,c=>({'\\':'\\textbackslash{}','^':'\\textasciicircum{}','~':'\\textasciitilde{}'}[c]||'\\'+c))
     function formula(s) {
@@ -241,5 +246,5 @@
       })
     }
   }
-  window.ProofCore={types,id,clone,order,invalidate,audit,cleanNode,parseJSON,read,tex,parts,mathSource,storage}
+  window.ProofCore={types,id,clone,order,invalidate,audit,cleanNode,parseJSON,read,tex,localized,parts,mathSource,storage}
 })()

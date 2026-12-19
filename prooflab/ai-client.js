@@ -60,6 +60,12 @@
         if(!text||text.length>16000||/data:\s*image/i.test(text))throw Error('invalid')
         return {transcription:text}
       }
+      if(action==='assist'&&data.task==='translate'){
+        const lines=body.translations
+        if(!Array.isArray(lines)||lines.length!==data.lines.length||
+          lines.some(s=>typeof s!=='string'||!s.trim()||s.length>16000))throw Error('invalid')
+        return {translations:lines}
+      }
       if(action==='assist'){
         if(!body.message?.trim()||body.message.length>16000)throw Error('invalid')
         return {message:body.message}

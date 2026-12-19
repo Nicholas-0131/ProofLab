@@ -145,10 +145,12 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
         options=decodePayload(body,Buffer.byteLength(body),assist,declared)
         if(accounts){
           // No retrospective collection from browser tabs without disclosure.
-          const {reviewNotice,temporary}=JSON.parse(body)
+          const {reviewNotice,temporary,task}=JSON.parse(body)
           if(reviewNotice!=='classroom-1')return fail(400,'aiNotice')
           if(temporary!==undefined&&(typeof temporary!=='string'||!/^[0-9a-f]{64}$/.test(temporary)))return fail(400,'aiInput')
-          metadata={temporary}
+          // A previously saved proof may include private edits. Translation
+          // still consumes a normal slot but creates no classroom entry.
+          metadata={temporary,archive:!(assist&&task==='translate')}
         }
       }
       catch(err){return fail(err.message==='size'?413:400,'aiInput')}
@@ -157,12 +159,12 @@ function createHandler({env=process.env,reserve,fetchImpl,loadChallenge=readChal
       const denied=await reserveSlot(db,access.identity?'member-'+access.identity:ip,Date.now(),photo)
       if(['aiQuota','aiBusy','aiDaily','aiPhotoDaily'].includes(denied))return fail(429,denied)
       if(denied!==null)return fail(503,'aiUpstream')
-      const who=accounts?.subject(access.identity,origin===frontend?cookies:'',metadata?.temporary,
+      const who=metadata?.archive&&accounts.subject(access.identity,origin===frontend?cookies:'',metadata.temporary,
         value=>{if(origin===frontend)headers['Set-Cookie']=value})
       let result
       try{result=await requestProof(options,assist,key,AbortSignal.timeout(120000),fetchImpl)}catch{}
       if(!result||result.status===401||result.status===402)result={status:503,body:{error:'aiUpstream'}}
-      if(accounts){
+      if(metadata?.archive){
         // A temporary review-store failure must never cause another paid call.
         try{await accounts.reviews.record(who,options,result)}
         catch{console.error('Classroom archive unavailable')}

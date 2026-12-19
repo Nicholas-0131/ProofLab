@@ -31,7 +31,9 @@ function boot(url,{lang='zh',input='',given='',modal=false,status=()=>Response.j
 }
 test('index refreshes the script, canonical page unchanged',()=>{
   const index=read('index.html')
-  assert.ok(index.includes('src="prooflab/ai-client.js?v=21"'))
+  assert.ok(index.includes('src="prooflab/ai-client.js?v=211"'))
+  assert.ok(index.includes('src="prooflab/translate.js?v=211"'))
+  assert.ok(index.indexOf('prooflab/translate.js')<index.indexOf('prooflab/app.js'))
   assert.ok(index.includes('src="prooflab/verdict-check.js?'))
   assert.ok(index.indexOf('prooflab/verdict-check.js')<index.indexOf('prooflab/ai-client.js'))
   assert.ok(index.includes('rel="canonical" href="'+page+'/"'))
@@ -99,6 +101,19 @@ test('quota denial is never retried',async()=>{
   const b=boot(page,{post:()=>Response.json({error:'aiQuota'},{status:429})})
   await assert.rejects(b.client.prove({},new AbortController().signal),/aiQuota/)
   assert.deepEqual(b.calls.map(c=>c.path),[api+'prove'])
+})
+test('translation makes a single assist call and never regenerates the proof',async()=>{
+  const request={language:'zh',task:'translate',lines:['実数乗の定義','[[M0]] である。']}
+  const translations=['实数幂的定义','有 [[M0]]。']
+  const b=boot(page,{post:()=>Response.json({translations})})
+  assert.equal(await b.client.status(),'online')
+  const result=await b.client.submit('assist',request,new AbortController().signal)
+  assert.deepEqual(Array.from(result.translations),translations)
+  assert.deepEqual(b.calls.map(c=>c.path),[api+'status',api+'assist'])
+  assert.deepEqual(JSON.parse(b.calls.at(-1).options.body),request)
+  const limited=boot(page,{post:()=>Response.json({error:'aiDaily'},{status:429})})
+  await assert.rejects(limited.client.submit('assist',request,new AbortController().signal),/aiDaily/)
+  assert.deepEqual(limited.calls.map(c=>c.path),[api+'assist'])
 })
 test('an older text-only service must never receive an image',async()=>{
   const b=boot(page)
